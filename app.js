@@ -21,7 +21,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
-const DEFAULT_OPTS = {speed:'normal', hills:'LOW', wheelchair:false, bike:false, buffer:0, showPaid:true, workerUrl:'', notify:false};
+const DEFAULT_OPTS = {xfer:'normal', speed:'normal', hills:'LOW', wheelchair:false, bike:false, buffer:0, showPaid:true, workerUrl:'', notify:false};
 const opts = Object.assign({}, DEFAULT_OPTS, store.get('opts', {}));
 const saveOpts = () => store.set('opts', opts);
 let workerUrl = opts.workerUrl;
@@ -65,6 +65,9 @@ function planParams(extra) {
   if (opts.wheelchair) p.pedestrianProfile = 'WHEELCHAIR';
   if (opts.bike) p.requireBikeTransport = 'true';
   if (+opts.buffer) p.additionalTransferTime = String(opts.buffer);
+  // realistic change times like DB: open data often has bare 0–2 min footpaths inside big stations
+  const X = {fast:['2', '1.0'], normal:['3', '1.5'], relaxed:['5', '2.0']}[opts.xfer] || ['3', '1.5'];
+  p.minTransferTime = X[0]; p.transferTimeFactor = X[1]; p.searchWindow = '2700';
   return Object.assign(p, extra);
 }
 async function plan(params, modes) {
@@ -372,6 +375,7 @@ async function search(mode) {
     const now = Date.now() - 2 * 60000;
     let ok = prune(all.filter(dtOK)), paid = prune(all.filter(x => !dtOK(x)));
     if (!time) { ok = ok.filter(x => d(x.startTime) > now); paid = paid.filter(x => d(x.startTime) > now); }
+    else if (!arriveBy && mode !== 'earlier') { const t0 = +d(time) - 2 * 60000; ok = ok.filter(x => +d(x.startTime) >= t0); paid = paid.filter(x => +d(x.startTime) >= t0); }
     if (mode === 'earlier' || mode === 'later') {
       const seen = new Set(S.res.its.concat(S.res.paid).map(sigIt));
       ok = S.res.its.concat(ok.filter(x => !seen.has(sigIt(x)))); paid = S.res.paid.concat(paid.filter(x => !seen.has(sigIt(x))));
@@ -911,6 +915,7 @@ function renderSettings() {
   <label><span>Avoid hills<small>Prefer flatter walking routes</small></span><select id="o-hills"><option value="NONE">No</option><option value="LOW">A bit</option><option value="HIGH">Strongly</option></select></label>
   <label><span>Step-free (wheelchair, pram, luggage)<small>Avoid stairs on walks and changes</small></span><input type="checkbox" id="o-wheelchair"></label>
   <p class="sec">Connections</p>
+  <label><span>Change time<small>Normal is close to DB's own change times</small></span><select id="o-xfer"><option value="fast">Fast (open-data minimum)</option><option value="normal">Normal (DB-like, min 3 min)</option><option value="relaxed">Relaxed (min 5 min)</option></select></label>
   <label><span>Extra time at each change<small>On top of the normal minimum</small></span><select id="o-buffer"><option value="0">None</option><option value="2">+2 min</option><option value="5">+5 min</option><option value="10">+10 min</option></select></label>
   <label><span>I'm taking a bike<small>Only trains and buses that allow bikes</small></span><input type="checkbox" id="o-bike"></label>
   <label><span>Show routes needing an extra ticket<small>ICE/IC, FlixTrain, mountain railways (marked €)</small></span><input type="checkbox" id="o-showPaid"></label>
@@ -921,7 +926,7 @@ function renderSettings() {
   <p class="sec">Alerts</p>
   <label><span>Notifications during live tracking<small>Broken connections, platform changes, departing soon</small></span><input type="checkbox" id="o-notify"></label>
   <p class="note">Routing uses the RAPTOR-based MOTIS engine (the same family of algorithms used by DB and most journey planners) on the Germany-wide DELFI timetable and live feeds. Results from DB and regional systems are merged in; when sources disagree on a delay, the larger delay is used so tight changes aren't over-promised. App version 2.0.</p></div>`;
-  for (const k of ['speed','hills','buffer']) { const s = $('o-' + k); s.value = String(opts[k]); s.onchange = () => { opts[k] = k === 'buffer' ? +s.value : s.value; saveOpts(); }; }
+  for (const k of ['xfer','speed','hills','buffer']) { const s = $('o-' + k); s.value = String(opts[k]); s.onchange = () => { opts[k] = k === 'buffer' ? +s.value : s.value; saveOpts(); }; }
   for (const k of ['wheelchair','bike','showPaid']) { const c = $('o-' + k); c.checked = !!opts[k]; c.onchange = () => { opts[k] = c.checked; saveOpts(); }; }
   const n = $('o-notify'); n.checked = !!opts.notify && 'Notification' in window && Notification.permission === 'granted';
   n.onchange = async () => { if (n.checked) { try { opts.notify = (await Notification.requestPermission()) === 'granted'; } catch (e) { opts.notify = false; } n.checked = opts.notify; } else opts.notify = false; saveOpts(); };
