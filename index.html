@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>D-Ticket Route</title>
-<meta name="description" content="Live Deutschlandticket-only journey planner for all of Germany: regional trains, S-Bahn, U-Bahn, tram and bus, with live delays and automatic re-planning.">
+<meta name="description" content="Deutschlandticket-first live journey planner for Germany: regional trains, S-Bahn, U-Bahn, tram and bus, with live delays from DELFI, DB and regional systems, automatic re-planning and live train position.">
 <meta name="theme-color" content="#e4002b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15,389 +15,187 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e3e3e3,#262626);--card:light-dark(#f5f5f5,#181818);--red:#e4002b;--amber:#d97a00;--green:#138a36}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#686868,#9c9c9c);--line:light-dark(#e3e3e3,#272727);--card:light-dark(#f4f4f4,#181818);--red:#e4002b;--amber:light-dark(#b86600,#ffa928);--green:light-dark(#11803a,#3ccf6e);--gold:#f2b705}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 16px) env(safe-area-inset-left)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;padding:0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 72px) env(safe-area-inset-left)}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
+a{color:inherit}
 :focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .wrap{max-width:720px;margin:0 auto;padding:0 16px}
-.mut{color:var(--mut)}
-.hide{display:none!important}
+.mut{color:var(--mut)}.hide{display:none!important}
+.late{color:var(--red);font-weight:700}.ok{color:var(--green);font-weight:700}.warn{color:var(--amber);font-weight:700}
+.old{text-decoration:line-through;color:var(--mut);font-weight:500}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--red);color:#fff;padding-top:env(safe-area-inset-top);position:sticky;top:0;z-index:20}
+header .wrap{display:flex;align-items:center;gap:10px;min-height:56px}
+header h1{margin:0;font-size:21px;font-weight:800;font-stretch:112%;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:none;border:0;color:#fff;font-weight:700;min-height:44px;min-width:44px;font-size:16px}
+.tag{font-size:12px;font-weight:700;background:#fff;color:var(--red);border-radius:4px;padding:2px 6px;white-space:nowrap}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;background:var(--bg);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs button{flex:1;border:0;background:none;padding:8px 0 10px;font-size:12px;font-weight:700;color:var(--mut);min-height:56px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav.tabs button b{font-size:20px;line-height:1}
+nav.tabs button[aria-current=page]{color:var(--red)}
+</style>
+<header><div class="wrap">
+  <button id="back" class="hide" aria-label="Back">‹ Back</button>
+  <h1 id="ttl">D-Ticket Route</h1>
+  <span class="tag">D-Ticket first</span>
+</div></header>
 
-header{background:var(--red);color:#fff}
-header .wrap{display:flex;align-items:center;gap:12px;padding-top:14px;padding-bottom:14px}
-header h1{margin:0;font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;flex:1}
-header .back{background:none;border:0;color:#fff;font-size:15px;font-weight:600;padding:8px 0;min-height:44px}
-.tag{font-size:12px;font-weight:700;background:#fff;color:var(--red);border-radius:4px;padding:2px 6px}
-
-/* search */
-#search{padding-top:16px}
+<style>
 .field{position:relative;border-bottom:2px solid var(--ink)}
-.field+.field{margin-top:4px}
-.field label{position:absolute;left:0;top:13px;font-size:13px;font-weight:700;width:44px;color:var(--mut)}
+.field label{position:absolute;left:0;top:14px;font-size:13px;font-weight:700;width:46px;color:var(--mut)}
 .field input{width:100%;border:0;background:none;padding:12px 44px 12px 48px;font-size:18px;font-weight:600;min-height:52px}
-.field input:focus{outline:none}
-.field:focus-within{border-color:var(--red)}
-.field .act{position:absolute;right:0;top:4px;width:44px;height:44px;border:0;background:none;font-size:18px;color:var(--mut)}
-.sug{position:absolute;z-index:5;left:0;right:0;top:100%;background:var(--bg);border:1px solid var(--line);border-top:0;box-shadow:0 8px 24px rgba(0,0,0,.15);max-height:55vh;overflow:auto}
-.sug button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 12px;min-height:44px}
-.sug b{display:block;font-weight:600}
-.sug small{color:var(--mut)}
-.swap{display:flex;justify-content:flex-end;margin-top:-6px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
-.seg{display:flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
-.seg button{border:0;background:none;padding:8px 12px;min-height:40px;font-weight:600;font-size:15px}
+.field input:focus{outline:none}.field:focus-within{border-color:var(--red)}
+.field .act{position:absolute;right:0;top:4px;width:44px;height:44px;border:0;background:none;font-size:19px;color:var(--mut)}
+.sug{position:absolute;z-index:15;left:0;right:0;top:100%;background:var(--bg);border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.18);max-height:55vh;overflow:auto}
+.sug button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 12px;min-height:48px}
+.sug b{display:block;font-weight:600}.sug small{color:var(--mut)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:none;padding:8px 12px;min-height:40px;font-weight:700;font-size:15px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-input[type=datetime-local]{border:2px solid var(--line);border-radius:6px;background:none;padding:8px;font-size:16px;min-height:44px}
-.go{width:100%;margin-top:16px;background:var(--red);color:#fff;border:0;border-radius:6px;padding:14px;font-size:18px;font-weight:800;font-stretch:112%;min-height:52px}
+input[type=datetime-local],select,.txt{border:2px solid var(--line);border-radius:6px;background:var(--bg);padding:8px;font-size:16px;min-height:44px}
+.go{width:100%;margin-top:14px;background:var(--red);color:#fff;border:0;border-radius:6px;padding:14px;font-size:18px;font-weight:800;font-stretch:112%;min-height:52px}
 .go:disabled{opacity:.6}
-.recent{margin-top:22px}
-.recent h2,.sec{font-size:13px;font-weight:700;color:var(--mut);margin:0 0 6px}
-.recent button{display:flex;gap:8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:12px 0;min-height:44px;font-weight:600}
-.note{font-size:13px;color:var(--mut);margin-top:22px;border-top:4px solid var(--ink);padding-top:10px}
-.note a{color:inherit}
+.btn{border:2px solid var(--ink);background:none;border-radius:6px;padding:8px 12px;font-weight:700;min-height:44px;font-size:15px;white-space:nowrap}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
+.sec{font-size:13px;font-weight:700;color:var(--mut);margin:20px 0 6px}
+.list button.li{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:12px 0;min-height:48px;font-weight:600}
+.favs{display:flex;gap:6px;flex-wrap:wrap}
+.favs button{border:2px solid var(--ink);border-radius:20px;background:none;padding:6px 12px;font-weight:700;font-size:14px;min-height:40px}
+.note{font-size:13px;color:var(--mut);margin-top:24px;border-top:4px solid var(--ink);padding-top:10px}
+.err{background:var(--card);border-left:4px solid var(--red);padding:12px;margin-top:14px}
+.info{background:var(--card);border-left:4px solid var(--amber);padding:10px 12px;margin-top:12px;font-size:14px}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-3px}
+@keyframes sp{to{transform:rotate(1turn)}}
+</style>
+<main class="wrap">
+<section id="v-home">
+  <div class="field" style="margin-top:12px"><label for="from">From</label><input id="from" autocomplete="off" placeholder="Station, stop or address" enterkeyhint="next"><button class="act" id="loc" aria-label="Use my location">◎</button><div class="sug hide" id="sfrom"></div></div>
+  <div style="display:flex;justify-content:flex-end"><button class="btn sm" id="swap" style="border:0" aria-label="Swap start and destination">⇅ swap</button></div>
+  <div class="field"><label for="to">To</label><input id="to" autocomplete="off" placeholder="Station, stop or address" enterkeyhint="search"><div class="sug hide" id="sto"></div></div>
+  <div class="row">
+    <div class="seg" role="group" aria-label="When"><button data-w="now" aria-pressed="true">Now</button><button data-w="dep" aria-pressed="false">Depart</button><button data-w="arr" aria-pressed="false">Arrive</button></div>
+    <input type="datetime-local" id="when" class="hide" aria-label="Date and time">
+  </div>
+  <button class="go" id="go">Find routes</button>
+  <div id="herr"></div>
+  <div id="hfav"></div>
+  <div id="hrecent"></div>
+  <p class="note">Deutschlandticket routes (RE, RB, S-Bahn, U-Bahn, tram, bus) come first. Routes needing ICE/IC, FlixTrain or mountain railways are shown separately with € and buy links. Live data: DELFI (all German operators) via <a href="https://transitous.org/sources/">Transitous</a>, plus DB and regional systems when the live-data server is connected. Walking routes © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
+</section>
+<section id="v-results" class="hide"></section>
+<section id="v-journey" class="hide"></section>
+<section id="v-trip" class="hide"></section>
+<section id="v-board" class="hide"></section>
+<section id="v-saved" class="hide"></section>
+<section id="v-settings" class="hide"></section>
+</main>
 
-/* results */
-.rhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:14px 0 6px;border-bottom:4px solid var(--ink)}
-.rhead b{font-size:17px}
+<style>
+.tbar{display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:4px solid var(--ink);position:sticky;top:calc(56px + env(safe-area-inset-top));background:var(--bg);z-index:10}
+.tbar .mid{flex:1;text-align:center;border:0;background:none;font-weight:800;font-size:16px;min-height:44px}
+.route{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:12px 0 4px}
+.route b{font-size:17px}
+.srcs{font-size:12px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}
+.srcs span{border:1px solid var(--line);border-radius:10px;padding:1px 7px}
+.srcs .y{border-color:var(--green);color:var(--green)}.srcs .n{text-decoration:line-through}
+.sortb{display:flex;gap:6px;overflow-x:auto;padding:6px 0;scrollbar-width:none}
+.sortb button{flex:none;border:1.5px solid var(--line);border-radius:16px;background:none;padding:4px 12px;font-size:14px;font-weight:700;min-height:34px}
+.sortb button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
 .it{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:14px 0}
 .it .t{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .big{font-size:28px;font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums;line-height:1.05}
-.old{text-decoration:line-through;color:var(--mut);font-size:15px;font-weight:500}
-.late{color:var(--red);font-weight:700}
-.ok{color:var(--green);font-weight:700}
-.warn{color:var(--amber);font-weight:700}
+.it .old{font-size:15px}
 .meta{font-size:14px;color:var(--mut);margin-top:4px}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;align-items:center}
-.chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:2px 7px;border-radius:4px;background:#333;color:#fff;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:2px 7px;border-radius:4px;background:#333;color:#fff;white-space:nowrap;border:0}
 .chip.walk{background:none;color:var(--mut);border:1px dashed var(--mut)}
+.chip.paid{outline:2px solid var(--gold);outline-offset:1px}
+.sep{color:var(--mut);font-size:12px}
 .risk{font-size:13px;font-weight:700;margin-top:6px}
+.paidt{color:light-dark(#9a6800,var(--gold))}
+.rel{font-size:12px;font-weight:700;border-radius:4px;padding:1px 6px;margin-left:4px}
+.rel.h{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
+.rel.m{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.rel.l{background:var(--red);color:#fff}
+.paidsec{margin-top:22px;border-top:4px solid var(--gold);padding-top:4px}
 .more{width:100%;border:2px solid var(--ink);background:none;border-radius:6px;padding:12px;margin-top:14px;font-weight:700;min-height:48px}
+.edit{background:var(--card);padding:12px;margin:10px 0;border-radius:6px}
+</style>
 
-/* detail */
-.live{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+<style>
+.live{position:sticky;top:calc(56px + env(safe-area-inset-top));z-index:9;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .live .dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}
 .live.on .dot{background:var(--green);animation:pulse 1.6s infinite}
 @keyframes pulse{50%{opacity:.3}}
-.live .s{flex:1;font-size:14px}
-.btn{border:2px solid var(--ink);background:none;border-radius:6px;padding:8px 12px;font-weight:700;min-height:44px;font-size:15px}
-.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.live .s{flex:1;font-size:14px;min-width:120px}
 .alert{background:var(--red);color:#fff;padding:12px 14px;border-radius:6px;margin:12px 0}
-.alert.amber{background:var(--amber)}
+.alert.amber{background:var(--amber);color:#111}
+.alert.gold{background:var(--gold);color:#111}
 .alert b{display:block;font-size:16px}
-.alert .btn{border-color:#fff;color:#fff;margin-top:8px}
-.leg{display:grid;grid-template-columns:62px 14px minmax(0,1fr);column-gap:10px}
+.alts{margin-top:8px;background:var(--bg);color:var(--ink);border-radius:6px;padding:0 10px}
+#map{height:240px;margin:10px 0;border-radius:6px;background:var(--card);z-index:1}
+.leg{display:grid;grid-template-columns:58px 14px minmax(0,1fr);column-gap:10px}
 .tm{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;font-size:17px;line-height:1.2;padding-top:12px}
 .tm .old{display:block;font-size:13px}
 .bar{position:relative}
 .bar::before{content:"";position:absolute;left:5px;top:0;bottom:0;width:4px;background:var(--c,#333)}
-.bar.w::before{background:none;border-left:3px dotted var(--mut);left:5px;width:0}
+.bar.w::before{background:none;border-left:3px dotted var(--mut);width:0}
 .stop{padding:12px 0 6px}
-.stop .n{font-weight:700;font-size:17px;line-height:1.2}
+.stop .n{font-weight:700;font-size:17px;line-height:1.2;background:none;border:0;padding:0;text-align:left;text-decoration:underline dotted var(--mut);text-underline-offset:3px}
 .trk{display:inline-block;font-size:13px;font-weight:700;border:1.5px solid var(--ink);border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:2px}
-.trk.chg{background:var(--amber);border-color:var(--amber);color:#fff}
+.trk.chg{background:var(--amber);border-color:var(--amber);color:#111}
 .ride{padding:6px 0 10px}
 .ride .ln{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .ride .hd{font-weight:600}
-.ride .ag{font-size:13px;color:var(--mut)}
+.ag{font-size:13px;color:var(--mut)}
 .inter{margin-top:6px}
 .inter summary{font-size:14px;color:var(--mut);cursor:pointer;min-height:32px;padding-top:4px}
-.inter ol{list-style:none;margin:4px 0 0;padding:0}
-.inter li{display:flex;gap:10px;font-size:14px;padding:3px 0;border-top:1px solid var(--line)}
-.inter li span:first-child{width:44px;flex:none;font-variant-numeric:tabular-nums;font-weight:600}
-.inter li.x{text-decoration:line-through;color:var(--mut)}
-.walkt{font-size:14px;color:var(--mut);padding:10px 0}
+.inter ol,.stops{list-style:none;margin:4px 0 0;padding:0}
+.inter li,.stops li{display:flex;gap:10px;font-size:14px;padding:4px 0;border-top:1px solid var(--line);align-items:baseline}
+.inter li span:first-child,.stops li span:first-child{width:46px;flex:none;font-variant-numeric:tabular-nums;font-weight:600}
+li.past{color:var(--mut)}li.x{text-decoration:line-through;color:var(--mut)}
+li.here{font-weight:800;color:var(--red)}
+.prog{margin:6px 0;font-size:13px;font-weight:700;color:var(--green)}
+.prog .pb{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:4px}
+.prog .pb i{display:block;height:100%;background:var(--green)}
+.walkt{font-size:14px;padding:10px 0}
+.walkt .wl{color:var(--mut)}
+.walkt details summary{cursor:pointer;color:var(--mut);min-height:30px}
+.walkt ol{margin:4px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}
 .xfer{font-size:13px;font-weight:700;padding:4px 8px;border-radius:4px;display:inline-block;margin:4px 0}
 .xfer.g{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
 .xfer.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
 .xfer.r{background:var(--red);color:#fff}
 .msg{font-size:13px;background:var(--card);border-left:3px solid var(--amber);padding:6px 8px;margin-top:6px}
 .cx{color:var(--red);font-weight:800}
-.err{background:var(--card);border-left:4px solid var(--red);padding:12px;margin-top:14px}
-.spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-3px}
-@keyframes sp{to{transform:rotate(1turn)}}
-.chip.paid{outline:2px solid #f2b705;outline-offset:1px}
-.paidt{color:#a06d00}
-@media (prefers-color-scheme:dark){.paidt{color:#f2b705}}
-.paidsec{margin-top:22px;border-top:4px solid #f2b705;padding-top:10px}
-.alert.paidb{background:#f2b705;color:#111}
-.paidbox{margin-top:8px;border:2px solid #f2b705;background:color-mix(in srgb,#f2b705 14%,transparent);border-radius:6px;padding:8px 10px;font-size:14px}
-.paidbox .tl{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.paidbox a{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border-radius:5px;background:var(--ink);color:var(--bg);font-weight:700;text-decoration:none;font-size:14px}
-.alts{margin-top:8px;background:var(--bg);color:var(--ink);border-radius:6px;padding:0 10px}
+.paidbox{margin-top:8px;border:2px solid var(--gold);background:color-mix(in srgb,var(--gold) 14%,transparent);border-radius:6px;padding:8px 10px;font-size:14px}
+.tl{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tl a{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border-radius:5px;background:var(--ink);color:var(--bg);font-weight:700;text-decoration:none;font-size:14px}
+.cmp{font-size:12px;color:var(--mut);margin-top:3px}
+.brd{display:grid;grid-template-columns:50px auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0}
+.brd .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.set label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-weight:600}
+.set small{display:block;color:var(--mut);font-weight:400}
+.set input[type=checkbox]{width:24px;height:24px;accent-color:var(--red)}
 </style>
-</head>
-<body>
-<header><div class="wrap">
-  <button class="back hide" id="back">‹ Back</button>
-  <h1 id="ttl">D-Ticket Route</h1>
-  <span class="tag">D-Ticket first</span>
-</div></header>
-
-<main class="wrap">
-<section id="search">
-  <div class="field"><label for="from">From</label><input id="from" autocomplete="off" placeholder="Station, stop or address"><button class="act" id="loc" title="Use my location" aria-label="Use my location">◎</button><div class="sug hide" id="sfrom"></div></div>
-  <div class="swap"><button class="act btn" id="swap" style="border:0;min-height:36px;padding:4px 8px" aria-label="Swap">⇅ swap</button></div>
-  <div class="field"><label for="to">To</label><input id="to" autocomplete="off" placeholder="Station, stop or address"><div class="sug hide" id="sto"></div></div>
-  <div class="row">
-    <div class="seg" role="group" aria-label="When">
-      <button id="wNow" aria-pressed="true">Now</button>
-      <button id="wDep" aria-pressed="false">Depart</button>
-      <button id="wArr" aria-pressed="false">Arrive</button>
-    </div>
-    <input type="datetime-local" id="when" class="hide" aria-label="Date and time">
-  </div>
-  <button class="go" id="go">Find D-Ticket routes</button>
-  <div id="serr"></div>
-  <div class="recent" id="recent"></div>
-  <p class="note">Only regional trains (RE, RB, S-Bahn), U-Bahn, tram, local buses and ferries are used. Routes that need ICE, IC/EC, FlixTrain, a coach or a mountain railway or cable car are listed separately, marked with €, with links to buy that ticket. Live delays come from the open Germany-wide feeds (DELFI) via <a href="https://transitous.org/sources/">Transitous</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Always check the platform display at the station.</p>
-</section>
-
-<section id="results" class="hide"></section>
-<section id="detail" class="hide"></section>
-</main>
-
-<script>
-{
-const API='https://api.transitous.org';
-const DT_MODES='TRAM,SUBWAY,FERRY,BUS,REGIONAL_RAIL,SUBURBAN';
-const ALL_MODES='TRAM,SUBWAY,FERRY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,OTHER';
-const BAD_MODES=new Set(['HIGHSPEED_RAIL','LONG_DISTANCE','NIGHT_RAIL','COACH','AIRPLANE','FUNICULAR','AERIAL_LIFT','AREAL_LIFT','CABLE_CAR','ODM','RIDE_SHARING']);
-const BAD_NAME=/^(ICE|IC|EC|ECE|EN|NJ|RJ|RJX|TGV|FLX|IR|WB|ES|THA|EST)\b/i;
-const BAD_AGENCY=/flix|zugspitz|bayerische zugspitzbahn|seilbahn|bergbahn|westbahn|eurostar|thalys|sbb fernverkehr|öbb fernverkehr|nightjet/i;
-const MODE_COLOR={BUS:'#7b2a8c',TRAM:'#c8102e',SUBWAY:'#0062a8',SUBURBAN:'#138a36',REGIONAL_RAIL:'#6b6b6b',REGIONAL_FAST_RAIL:'#6b6b6b',RAIL:'#6b6b6b',FERRY:'#00809d'};
-const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
-
-let planVer=store.get('planVer','v6');
-const S={from:null,to:null,when:'now',last:null,its:[],cursor:null,cur:null,track:false,timer:null,alts:null,lastUpd:0,myPos:null,view:'search'};
-
-/* ---------- time helpers ---------- */
-const d=t=>t?new Date(t):null;
-const hm=t=>t?d(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',hour12:false}):'';
-const mins=(a,b)=>Math.round((d(a)-d(b))/60000);
-const dur=s=>{s=Math.round(s/60);return s<60?s+' min':Math.floor(s/60)+' h '+String(s%60).padStart(2,'0')}
-function delayHTML(rt,sch,cls){ if(!rt||!sch) return ''; const m=mins(rt,sch); if(m>=1) return `<span class="${cls||'late'}">+${m}</span>`; if(m<=-1) return `<span class="warn">${m}</span>`; return ''; }
-function timeCell(rt,sch,live){ const m=rt&&sch?mins(rt,sch):0; let h=esc(hm(rt)); if(m!==0) h=`<span class="${m>0?'late':'warn'}">${h}</span><span class="old">${esc(hm(sch))}</span>`; else if(live) h=`<span>${h}</span>`; return h; }
-
-/* ---------- API ---------- */
-async function getJSON(url){ const r=await fetch(url,{headers:{'Accept':'application/json'}}); if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e} return r.json(); }
-async function plan(params,modes){
-  const q=new URLSearchParams({transitModes:modes||DT_MODES,numItineraries:'6',detailedTransfers:'false',maxPreTransitTime:'1200',maxPostTransitTime:'1200',...params}).toString();
-  try{ return await getJSON(`${API}/api/${planVer}/plan?${q}`); }
-  catch(e){ if(e.status===404||e.status===400){ const alt=planVer==='v6'?'v5':'v6'; const r=await getJSON(`${API}/api/${alt}/plan?${q}`); planVer=alt; store.set('planVer',alt); return r;} throw e; }
-}
-async function geocode(text){
-  const p=new URLSearchParams({text,language:'de'}); if(S.myPos){p.set('place',S.myPos.join(','));p.set('placeBias','2')}
-  return getJSON(`${API}/api/v1/geocode?${p}`);
-}
-async function refreshItin(id){ return getJSON(`${API}/api/v6/refresh-itinerary?${new URLSearchParams({itineraryId:id})}`); }
-
-/* ---------- D-Ticket filter & analysis ---------- */
-const isTransit=l=>!['WALK','BIKE','CAR','RENTAL','FLEX','CAR_PARKING','CAR_DROPOFF'].includes(l.mode);
-const lname=l=>l.displayName||l.routeShortName||l.tripShortName||(l.category&&l.category.shortName)||l.mode;
-function isPaid(l){ if(!isTransit(l)) return false; const n=(lname(l)||'')+' '+((l.category&&l.category.id)||''); return BAD_MODES.has(l.mode)||BAD_NAME.test(lname(l)||'')||BAD_NAME.test(((l.category&&l.category.shortName)||''))||BAD_AGENCY.test(l.agencyName||'')||/Zugspitz/i.test(n); }
-function dtOK(it){ return !it.legs.some(isPaid); }
-const sigAll=it=>it.legs.filter(isTransit).map(l=>(l.tripId||lname(l))+'@'+l.scheduledStartTime).join('|');
-function ticketLinks(l){
-  const L=[], u=l.ticketUrls||{}, ua=navigator.userAgent;
-  const app=/iPhone|iPad/.test(ua)?u.ios:/Android/.test(ua)?u.android:null;
-  if(app) L.push(['Buy in app',app]); if(u.web) L.push(['Buy ticket',u.web]);
-  if(l.agencyFareUrl) L.push(['Fares',l.agencyFareUrl]);
-  const longDist=['HIGHSPEED_RAIL','LONG_DISTANCE','NIGHT_RAIL'].includes(l.mode)||/^(ICE|IC|EC|ECE)\b/i.test(lname(l)||'');
-  if(longDist&&/db|deutsche bahn/i.test(l.agencyName||'DB')) L.push(['Book on bahn.de','https://www.bahn.de/']);
-  if(/zugspitz/i.test((l.agencyName||'')+' '+(lname(l)||''))) L.push(['Zugspitzbahn tickets','https://zugspitze.de/en/Tickets-Prices']);
-  if(l.agencyUrl) L.push(['Official website',l.agencyUrl]);
-  if(l.routeUrl&&l.routeUrl!==l.agencyUrl) L.push(['Line info',l.routeUrl]);
-  L.push(['Search tickets','https://www.google.com/search?q='+encodeURIComponent((l.agencyName||'')+' '+lname(l)+' '+l.from.name+' '+l.to.name+' Ticket')]);
-  const seen=new Set(); return L.filter(([,h])=>/^https?:/i.test(h)&&!seen.has(h)&&seen.add(h));
-}
-function analyze(it){
-  const legs=it.legs, T=[]; legs.forEach((l,i)=>{if(isTransit(l))T.push(i)});
-  const xfers=[]; let worst=null, broken=null;
-  for(const l of legs){ if(isTransit(l)&&(l.cancelled||(l.from&&l.from.cancelled)||(l.to&&l.to.cancelled))){ broken={type:'cancel',leg:l}; break; } }
-  for(let k=0;k<T.length-1;k++){
-    const a=legs[T[k]], b=legs[T[k+1]]; let walk=0; for(let j=T[k]+1;j<T[k+1];j++) walk+=legs[j].duration||0;
-    const margin=(d(b.startTime)-d(a.endTime))/60000 - walk/60;
-    const x={after:T[k],before:T[k+1],margin:Math.floor(margin),walk:Math.round(walk/60),at:a.to.name,a,b};
-    xfers.push(x); if(!worst||x.margin<worst.margin) worst=x;
-    if(!broken&&margin<0) broken={type:'missed',x};
-  }
-  const live=legs.filter(isTransit).some(l=>l.realTime);
-  return {xfers,worst,broken,live};
-}
-const xcls=m=>m<0?'r':m<3?'a':'g';
-const xtxt=x=>x.margin<0?`Connection likely missed at ${x.at}`:`${x.margin} min to change`+(x.walk?` (incl. ${x.walk} min walk)`:'');
-
-/* ---------- views ---------- */
-function show(v){ S.view=v; for(const s of ['search','results','detail']) $(s).classList.toggle('hide',s!==v); $('back').classList.toggle('hide',v==='search'); $('ttl').textContent=v==='detail'?'Journey':v==='results'?'Connections':'D-Ticket Route'; window.scrollTo(0,0); }
-$('back').onclick=()=>{ if(S.view==='detail'){ stopTrack(); if(S.its.length) show('results'); else show('search'); } else show('search'); };
-
-/* ---------- search form ---------- */
-let gT=null;
-function bindField(inp,box,key){
-  inp.addEventListener('input',()=>{ S[key]=null; clearTimeout(gT); const v=inp.value.trim(); if(v.length<2){box.classList.add('hide');return} gT=setTimeout(async()=>{ try{ const r=await geocode(v); if(inp.value.trim()!==v) return; box.innerHTML=r.slice(0,8).map((m,i)=>`<button data-i="${i}"><b>${esc(m.name)}</b><small>${esc(m.type==='STOP'?'Stop':m.type==='ADDRESS'?'Address':'Place')}${m.areas&&m.areas.length?' · '+esc((m.areas.find(a=>a.default)||m.areas[0]).name):''}</small></button>`).join('')||'<button disabled><small>No matches</small></button>'; box.classList.remove('hide'); box.onclick=e=>{const b=e.target.closest('button[data-i]'); if(!b)return; const m=r[+b.dataset.i]; S[key]={name:m.name,place:m.type==='STOP'?m.id:`${m.lat},${m.lon}`}; inp.value=m.name; box.classList.add('hide');}; }catch(e){ box.innerHTML='<button disabled><small>Search unavailable – check connection</small></button>'; box.classList.remove('hide'); } },250); });
-  inp.addEventListener('blur',()=>setTimeout(()=>box.classList.add('hide'),200));
-}
-bindField($('from'),$('sfrom'),'from'); bindField($('to'),$('sto'),'to');
-
-function locate(){ return new Promise((res,rej)=>{ if(!navigator.geolocation) return rej(new Error('Location not available')); navigator.geolocation.getCurrentPosition(p=>{S.myPos=[+p.coords.latitude.toFixed(5),+p.coords.longitude.toFixed(5)];res(S.myPos)},e=>rej(e),{enableHighAccuracy:true,timeout:12000,maximumAge:30000}); }); }
-$('loc').onclick=async()=>{ $('from').value='Locating…'; try{ const p=await locate(); S.from={name:'My location',place:p.join(',')}; $('from').value='My location'; }catch(e){ $('from').value=''; $('serr').innerHTML=`<div class="err">Couldn't get your location. Allow location access for this app, or type a stop.</div>`; } };
-$('swap').onclick=()=>{ [S.from,S.to]=[S.to,S.from]; const a=$('from').value; $('from').value=$('to').value; $('to').value=a; };
-function setWhen(w){ S.when=w; $('wNow').setAttribute('aria-pressed',w==='now'); $('wDep').setAttribute('aria-pressed',w==='dep'); $('wArr').setAttribute('aria-pressed',w==='arr'); $('when').classList.toggle('hide',w==='now'); if(w!=='now'&&!$('when').value){ const n=new Date(); n.setMinutes(n.getMinutes()-n.getTimezoneOffset()); $('when').value=n.toISOString().slice(0,16);} }
-$('wNow').onclick=()=>setWhen('now'); $('wDep').onclick=()=>setWhen('dep'); $('wArr').onclick=()=>setWhen('arr');
-
-function renderRecent(){ const r=store.get('recent',[]); $('recent').innerHTML=r.length?'<h2>Recent</h2>'+r.map((x,i)=>`<button data-i="${i}"><span>${esc(x.from.name)}</span><span class="mut">→</span><span>${esc(x.to.name)}</span></button>`).join(''):''; $('recent').onclick=e=>{const b=e.target.closest('button[data-i]'); if(!b)return; const x=r[+b.dataset.i]; S.from=x.from;S.to=x.to;$('from').value=x.from.name;$('to').value=x.to.name; search();}; }
-function saveRecent(){ let r=store.get('recent',[]).filter(x=>!(x.from.place===S.from.place&&x.to.place===S.to.place)); if(S.from.name!=='My location') r.unshift({from:S.from,to:S.to}); store.set('recent',r.slice(0,6)); }
-renderRecent();
-
-$('go').onclick=()=>search();
-async function search(more){
-  $('serr').innerHTML='';
-  if(!S.from||!S.to){ $('serr').innerHTML='<div class="err">Pick a start and a destination from the suggestions.</div>'; return; }
-  const p={fromPlace:S.from.place,toPlace:S.to.place};
-  if(S.when!=='now'&&$('when').value){ p.time=new Date($('when').value).toISOString(); if(S.when==='arr') p.arriveBy='true'; }
-  if(more&&S.cursor) p.pageCursor=S.cursor;
-  const btn=$('go'); btn.disabled=true; btn.innerHTML='<span class="spin"></span> Searching all regions…';
-  try{
-    const [rd,rf]=await Promise.allSettled([plan(p),more?Promise.reject():plan(p,ALL_MODES)]);
-    if(rd.status!=='fulfilled'&&rf.status!=='fulfilled') throw rd.reason;
-    saveRecent(); renderRecent();
-    const r=rd.status==='fulfilled'?rd.value:{itineraries:[]};
-    const all=[...(r.itineraries||[]),...(rf.status==='fulfilled'?rf.value.itineraries||[]:[])];
-    const seen=new Set(), ok=[], paid=[];
-    for(const it of all){ const k=sigAll(it); if(seen.has(k)) continue; seen.add(k); (dtOK(it)?ok:paid).push(it); }
-    ok.sort((a,b)=>d(a.startTime)-d(b.startTime));
-    const bestArr=ok.length?Math.min(...ok.map(x=>+d(x.endTime))):Infinity;
-    paid.sort((a,b)=>d(a.endTime)-d(b.endTime));
-    S.last=p; S.cursor=r.nextPageCursor; S.dropped=0;
-    S.its=more?S.its.concat(ok):ok;
-    if(!more) S.paid=paid.filter(x=>ok.length<2||+d(x.endTime)<bestArr+20*60000).slice(0,4);
-    renderResults(); show('results');
-  }catch(e){ $('serr').innerHTML=`<div class="err"><b>Search failed.</b> ${esc(e.message)}. Check your internet connection and try again.</div>`; }
-  finally{ btn.disabled=false; btn.textContent='Find D-Ticket routes'; }
-}
-
-function chipFor(l){ if(!isTransit(l)) return ''; const bg=l.routeColor?'#'+l.routeColor:(MODE_COLOR[l.mode]||'#333'); const fg=l.routeTextColor?'#'+l.routeTextColor:'#fff'; return `<span class="chip${isPaid(l)?' paid':''}" style="background:${esc(bg)};color:${esc(fg)}">${isPaid(l)?'€ ':''}${esc(lname(l))}</span>`; }
-function itinSummary(it){
-  const A=analyze(it); const f=it.legs.find(isTransit)||it.legs[0]; const L=[...it.legs].reverse().find(isTransit)||it.legs[it.legs.length-1];
-  const dep=it.startTime, arr=it.endTime;
-  const depS=it.legs[0].scheduledStartTime, arrS=it.legs[it.legs.length-1].scheduledEndTime;
-  const dDep=mins(dep,depS), dArr=mins(arr,arrS);
-  return `<div class="t"><span class="big">${esc(hm(dep))}</span>${dDep?`<span class="old">${esc(hm(depS))}</span>`:''}<span class="mut">→</span><span class="big">${esc(hm(arr))}</span>${dArr?`<span class="old">${esc(hm(arrS))}</span>`:''}</div>
-  <div class="meta">${esc(dur(it.duration))} · ${it.transfers} change${it.transfers===1?'':'s'} · ${A.live?'<span class="ok">● live</span>':'scheduled only'}${dArr>0?` · <span class="late">+${dArr} late</span>`:''} · from ${esc(f.from.name)}${f.from.track?' Pl. '+esc(f.from.track):''}</div>
-  <div class="chips">${it.legs.map(l=>isTransit(l)?chipFor(l):(l.duration>120?`<span class="chip walk">🚶${Math.round(l.duration/60)}</span>`:'')).join('<span class="mut" style="font-size:12px">›</span>').replace(/(<span class="mut" style="font-size:12px">›<\/span>)+/g,'$1').replace(/^<span class="mut"[^>]*>›<\/span>|<span class="mut"[^>]*>›<\/span>$/g,'')}</div>
-  ${dtOK(it)?'':`<div class="risk paidt">€ Extra ticket needed for ${esc(it.legs.filter(isPaid).map(lname).join(', '))}</div>`}
-  ${A.broken?`<div class="risk late">⚠ ${A.broken.type==='cancel'?'A train or bus on this route is cancelled':esc(xtxt(A.broken.x))}</div>`:A.worst&&A.worst.margin<3?`<div class="risk warn">Tight change at ${esc(A.worst.at)}: ${A.worst.margin} min</div>`:''}`;
-}
-function renderResults(){
-  const el=$('results');
-  el.innerHTML=`<div class="rhead"><b>${esc(S.from.name)} → ${esc(S.to.name)}</b><button class="btn" id="rref" style="min-height:36px;padding:4px 10px">↻</button></div>`+
-  `<p class="sec" style="margin-top:12px">Covered by Deutschlandticket</p>`+
-  (S.its.length?S.its.map((it,i)=>`<button class="it" data-i="${i}">${itinSummary(it)}</button>`).join(''):`<div class="err">No Deutschlandticket-only connection found in this time window.${(S.paid||[]).length?' See the options with an extra ticket below, or try a later time.':' Try a later time.'}</div>`)+
-  (S.cursor?`<button class="more" id="rmore">Later connections</button>`:'')+
-  ((S.paid||[]).length?`<div class="paidsec"><p class="sec">Faster or only option – needs an extra ticket</p>${S.paid.map((it,i)=>`<button class="it" data-p="${i}">${itinSummary(it)}</button>`).join('')}</div>`:'');
-  el.onclick=e=>{ const b=e.target.closest('.it'); if(b){ openDetail(b.dataset.p!=null?S.paid[+b.dataset.p]:S.its[+b.dataset.i]); return;} if(e.target.id==='rmore') search(true); if(e.target.id==='rref') search(); };
-}
-
-/* ---------- detail & live tracking ---------- */
-function openDetail(it,keepTrack){ S.cur=it; S.alts=null; if(!keepTrack) stopTrack(); renderDetail(); show('detail'); }
-function trk(p){ if(!p) return ''; const t=p.track||p.scheduledTrack; if(!t) return ''; const chg=p.track&&p.scheduledTrack&&p.track!==p.scheduledTrack; return `<span class="trk${chg?' chg':''}" title="Platform">${chg?'now ':''}Pl. ${esc(t)}</span>${chg?` <span class="old">Pl. ${esc(p.scheduledTrack)}</span>`:''}`; }
-function alertsHTML(arr){ return (arr||[]).slice(0,3).map(a=>`<div class="msg">${esc(a.headerText)}${a.descriptionText&&a.descriptionText!==a.headerText?'<br><span class="mut">'+esc(a.descriptionText.slice(0,240))+'</span>':''}</div>`).join(''); }
-function renderDetail(){
-  const it=S.cur, A=analyze(it); const el=$('detail'); const xByBefore={}; A.xfers.forEach(x=>xByBefore[x.before]=x);
-  const ago=S.lastUpd?Math.round((Date.now()-S.lastUpd)/1000):null;
-  let h=`<div class="live${S.track?' on':''}"><span class="dot"></span><span class="s">${S.track?`Live tracking · updated ${ago!=null?(ago<60?ago+'s':Math.round(ago/60)+' min')+' ago':'…'}`:(A.live?'Live data available':'Scheduled times only')}</span>
-    <button class="btn${S.track?'':' red'}" id="tbtn">${S.track?'Stop':'Track live'}</button><button class="btn" id="hbtn" title="Re-plan from my location">◎ Re-plan</button></div>`;
-  if(A.broken){
-    const where=A.broken.type==='cancel'?`${esc(lname(A.broken.leg))} is cancelled`:`You will likely miss ${esc(lname(A.broken.x.b))} at ${esc(A.broken.x.at)} (${-A.broken.x.margin} min short)`;
-    h+=`<div class="alert"><b>⚠ ${where}</b>${S.alts?(S.alts.length?'Best new routes from there:':'No D-Ticket alternative found yet.'):'<span class="spin"></span> Finding a new route…'}${S.alts&&S.alts.length?`<div class="alts">${S.alts.map((a,i)=>`<button class="it" data-alt="${i}">${itinSummary(a)}</button>`).join('')}</div>`:''}</div>`;
-  } else if(A.worst&&A.worst.margin<3){
-    h+=`<div class="alert amber"><b>Tight change at ${esc(A.worst.at)}</b>Only ${A.worst.margin} min${A.worst.walk?` including ${A.worst.walk} min walk`:''}. You'll be warned and re-planned automatically if it breaks.</div>`;
-  }
-  if(!dtOK(it)) h+=`<div class="alert paidb"><b>€ Not fully covered by the Deutschlandticket</b>${esc(it.legs.filter(isPaid).map(l=>lname(l)+' ('+l.from.name+' → '+l.to.name+')').join(', '))} needs a separate ticket. Buy links are shown at that part below.</div>`;
-  h+=`<div class="rhead"><b>${esc(hm(it.startTime))} → ${esc(hm(it.endTime))}</b><span class="mut">${esc(dur(it.duration))} · ${it.transfers} change${it.transfers===1?'':'s'}</span></div>`;
-  it.legs.forEach((l,i)=>{
-    const c=isTransit(l)?(l.routeColor?'#'+l.routeColor:(MODE_COLOR[l.mode]||'#333')):'';
-    if(!isTransit(l)){
-      if((l.duration||0)<30&&i>0&&i<it.legs.length-1) return;
-      h+=`<div class="leg"><div></div><div class="bar w"></div><div class="walkt">🚶 Walk ${Math.max(1,Math.round(l.duration/60))} min${l.distance?` · ${Math.round(l.distance)} m`:''}${i===0?` from ${esc(l.from.name)}`:''}${i===it.legs.length-1?` to ${esc(l.to.name)}`:''}</div></div>`; return;
-    }
-    const x=xByBefore[i];
-    if(x) h+=`<div class="leg"><div></div><div></div><div><span class="xfer ${xcls(x.margin)}">${esc(xtxt(x))}</span></div></div>`;
-    const inter=(l.intermediateStops||[]);
-    h+=`<div class="leg" style="--c:${esc(c)}"><div class="tm">${timeCell(l.startTime,l.scheduledStartTime,l.realTime)}</div><div class="bar"></div><div class="stop"><span class="n">${esc(l.from.name)}</span>${trk(l.from)}${l.from.cancelled?' <span class="cx">stop cancelled</span>':''}</div></div>
-    <div class="leg" style="--c:${esc(c)}"><div></div><div class="bar"></div><div class="ride"><div class="ln">${chipFor(l)}<span class="hd">→ ${esc(l.headsign||l.to.name)}</span>${l.cancelled?'<span class="cx">CANCELLED</span>':''}</div>
-      <div class="ag">${esc(l.agencyName||'')}${l.realTime?' · <span class="ok">live</span>':' · scheduled'} · ${esc(dur(l.duration))}</div>
-      ${inter.length?`<details class="inter"><summary>${inter.length} stop${inter.length>1?'s':''} in between</summary><ol>${inter.map(s=>`<li class="${s.cancelled?'x':''}"><span>${esc(hm(s.arrival||s.departure))}</span><span>${esc(s.name)} ${delayHTML(s.arrival||s.departure,s.scheduledArrival||s.scheduledDeparture)}${s.track?` <span class="mut">Pl. ${esc(s.track)}</span>`:''}</span></li>`).join('')}</ol></details>`:''}
-      ${isPaid(l)?`<div class="paidbox"><b>€ Extra ticket needed</b> – not valid with the Deutschlandticket${l.reservation==='COMPULSORY'?'. Reservation required.':''}<div class="tl">${ticketLinks(l).map(([t,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join('')}</div></div>`:''}
-      ${alertsHTML(l.alerts)}</div></div>
-    <div class="leg" style="--c:${esc(c)}"><div class="tm">${timeCell(l.endTime,l.scheduledEndTime,l.realTime)}</div><div class="bar"></div><div class="stop"><span class="n">${esc(l.to.name)}</span>${trk(l.to)}${l.to.cancelled?' <span class="cx">stop cancelled</span>':''}</div></div>`;
-  });
-  h+=`<p class="meta" style="margin-top:18px">Times in red include live delays; struck-through times are the timetable. Platform changes are highlighted.</p>`;
-  el.innerHTML=h;
-  el.onclick=e=>{ const t=e.target.closest('button'); if(!t) return; if(t.id==='tbtn'){ S.track?stopTrack():startTrack(); } else if(t.id==='hbtn'){ replanFromHere(); } else if(t.dataset.alt!=null){ const a=S.alts[+t.dataset.alt]; S.cur=a; S.alts=null; store.set('tracked',{it:a,from:S.from,to:S.to}); renderDetail(); window.scrollTo(0,0); tick(); } };
-}
-
-function startTrack(){ S.track=true; store.set('tracked',{it:S.cur,from:S.from,to:S.to}); renderDetail(); tick(); clearInterval(S.timer); S.timer=setInterval(tick,60000); clearInterval(S.agoT); S.agoT=setInterval(()=>{ if(S.view==='detail'&&S.track){ const s=document.querySelector('.live .s'); if(s&&S.lastUpd){ const a=Math.round((Date.now()-S.lastUpd)/1000); s.textContent=`Live tracking · updated ${a<60?a+'s':Math.round(a/60)+' min'} ago`; } } },5000); try{ navigator.wakeLock&&navigator.wakeLock.request('screen').then(w=>S.wl=w).catch(()=>{}); }catch(e){} }
-function stopTrack(){ S.track=false; clearInterval(S.timer); clearInterval(S.agoT); store.del('tracked'); try{S.wl&&S.wl.release()}catch(e){} if(S.view==='detail'&&S.cur) renderDetail(); }
-
-const sig=it=>it.legs.filter(isTransit).map(l=>l.tripId||lname(l)+'@'+l.scheduledStartTime).join('|');
-async function refreshCurrent(){
-  const it=S.cur;
-  if(it.id){ try{ const r=await refreshItin(it.id); if(r&&r.legs&&r.legs.length){ return r; } }catch(e){} }
-  // fallback: re-run plan around the original scheduled departure and match the same trips
-  const first=it.legs[0]; const t=new Date(d(first.scheduledStartTime)-10*60000).toISOString();
-  const fp=first.from.stopId||`${first.from.lat},${first.from.lon}`; const last=it.legs[it.legs.length-1]; const tp=last.to.stopId||`${last.to.lat},${last.to.lon}`;
-  const r=await plan({fromPlace:(S.last&&S.last.fromPlace)||fp,toPlace:(S.last&&S.last.toPlace)||tp,time:t,numItineraries:'10',searchWindow:'3600'});
-  const want=sig(it); return (r.itineraries||[]).find(x=>sig(x)===want)||null;
-}
-async function tick(){
-  if(!S.track||!S.cur) return;
-  try{
-    const fresh=await refreshCurrent();
-    if(fresh){ S.cur=fresh; store.set('tracked',{it:fresh,from:S.from,to:S.to}); }
-    S.lastUpd=Date.now();
-    const A=analyze(S.cur);
-    if(A.broken){ S.alts=null; renderDetail(); await findAlternatives(A); }
-    else { S.alts=null; }
-    if(new Date()>d(S.cur.endTime)){ stopTrack(); }
-  }catch(e){ /* keep last known */ }
-  if(S.view==='detail') renderDetail();
-}
-async function findAlternatives(A){
-  let from,time;
-  if(A.broken.type==='missed'){ const a=A.broken.x.a; from=a.to.stopId||`${a.to.lat},${a.to.lon}`; time=a.endTime; }
-  else { const l=A.broken.leg; const idx=S.cur.legs.indexOf(l); const prev=S.cur.legs.slice(0,idx).reverse().find(isTransit); if(prev){ from=prev.to.stopId||`${prev.to.lat},${prev.to.lon}`; time=prev.endTime; } else { from=l.from.stopId||`${l.from.lat},${l.from.lon}`; time=new Date(Math.max(Date.now(),d(l.scheduledStartTime)-0)).toISOString(); } }
-  const last=S.cur.legs[S.cur.legs.length-1]; const to=(S.last&&S.last.toPlace)||last.to.stopId||`${last.to.lat},${last.to.lon}`;
-  const q={fromPlace:from,toPlace:to,time:new Date(Math.max(Date.now()-60000,d(time))).toISOString()};
-  try{ const r=await plan(q); S.alts=(r.itineraries||[]).filter(dtOK).filter(x=>!analyze(x).broken).slice(0,3);
-    if(!S.alts.length){ const r2=await plan(q,ALL_MODES); S.alts=(r2.itineraries||[]).filter(x=>!analyze(x).broken).slice(0,3); } }
-  catch(e){ S.alts=[]; }
-  if(S.view==='detail') renderDetail();
-  try{ navigator.vibrate&&navigator.vibrate([200,100,200]); }catch(e){}
-}
-async function replanFromHere(){
-  const b=$('hbtn'); if(b) b.innerHTML='<span class="spin"></span>';
-  try{ const p=await locate(); const last=S.cur.legs[S.cur.legs.length-1]; const to=(S.last&&S.last.toPlace)||last.to.stopId||`${last.to.lat},${last.to.lon}`;
-    S.from={name:'My location',place:p.join(',')}; $('from').value='My location';
-    const r=await plan({fromPlace:p.join(','),toPlace:to}); S.last={fromPlace:p.join(','),toPlace:to}; S.its=(r.itineraries||[]).filter(dtOK); S.paid=[]; S.cursor=r.nextPageCursor; S.dropped=0; stopTrack(); renderResults(); show('results');
-  }catch(e){ if(b) b.textContent='◎ Re-plan'; const el=document.createElement('div'); el.className='err'; el.textContent="Couldn't re-plan from your location. Allow location access, or go back and search from your current stop."; $('detail').prepend(el); }
-}
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&S.track) tick(); });
-
-/* restore a tracked journey after reopening the app */
-const saved=store.get('tracked',null);
-if(saved&&saved.it&&new Date()<d(saved.it.endTime)){ S.from=saved.from;S.to=saved.to; if(S.from){$('from').value=S.from.name} if(S.to){$('to').value=S.to.name; S.last={fromPlace:S.from&&S.from.place,toPlace:S.to.place}} S.cur=saved.it; show('detail'); startTrack(); }
-else store.del('tracked');
-
-if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
-}
-</script>
+<nav class="tabs" aria-label="Main">
+  <button data-tab="home" aria-current="page"><b>⌕</b>Plan</button>
+  <button data-tab="saved"><b>☆</b>Saved</button>
+  <button data-tab="settings"><b>⚙</b>Settings</button>
+</nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

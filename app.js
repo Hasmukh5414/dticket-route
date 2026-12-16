@@ -100,7 +100,7 @@ async function workerCheck(legs) {
 /* ---------------- itinerary helpers ---------------- */
 const isTransit = l => !['WALK','BIKE','CAR','RENTAL','FLEX','CAR_PARKING','CAR_DROPOFF'].includes(l.mode);
 const lname = l => l.displayName || l.routeShortName || l.tripShortName || (l.category && l.category.shortName) || l.mode;
-const normLine = s => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/^(BUS|STR|TRAM)(?=\d)/, '');
+const normLine = s => String(s || '').toUpperCase().replace(/\(.*?\)/g, '').replace(/\s+/g, '').replace(/^(BUS|STR|TRAM)(?=\d)/, '');
 const placeStr = p => p.stopId && /^[a-z]{2}-/.test(p.stopId) ? p.stopId : `${p.lat},${p.lon}`;
 function isPaid(l) {
   if (!isTransit(l)) return false;
@@ -139,7 +139,7 @@ function analyze(it) {
     if (!broken && margin < 0) broken = {type:'missed', x};
   }
   // reliability: chance every change works, from the buffer left after live delays
-  let rel = 1; for (const x of xfers) rel *= 1 - (x.margin < 0 ? 1 : x.margin < 2 ? .45 : x.margin < 4 ? .2 : x.margin < 7 ? .08 : .03);
+  let rel = 1; for (const x of xfers) rel *= 1 - (x.margin < 0 ? 1 : x.margin < 1 ? .4 : x.margin < 3 ? .15 : x.margin < 6 ? .06 : .02);
   const walkMin = legs.filter(l => !isTransit(l)).reduce((s, l) => s + (l.duration || 0), 0) / 60;
   return {xfers, worst, broken, rel, walkMin, live:tLegs(it).some(l => l.realTime)};
 }
@@ -199,7 +199,7 @@ function mergeAll(lists) {
   for (const {src, its} of lists) for (const it of its || []) {
     const k = sigIt(it);
     if (!k) continue;
-    if (map.has(k)) { mergeInto(map.get(k), it, src); continue; }
+    if (map.has(k)) { if (src !== 'transitous') mergeInto(map.get(k), it, src); continue; }
     it._src = it._src || [src];
     if (src !== 'transitous') it.legs.forEach(l => { l._fromWorker = true; });
     map.set(k, it); out.push(it);
@@ -384,7 +384,7 @@ function renderResults() {
   const paidShow = paid.filter(x => its.length < 2 || +d(x.endTime) < bestArr - 5 * 60000).slice(0, 4);
   const whenTxt = S.when === 'now' && !R.time ? 'Now' : `${R.arriveBy ? 'Arrive' : 'Depart'} ${hm(R.time)}${dayLabel(R.time) ? ' · ' + dayLabel(R.time) : ''}`;
   const isFav = store.get('favs', []).some(x => x.from.place === S.from.place && x.to.place === S.to.place);
-  el.innerHTML = `<div class="route"><b>${esc(S.from.name)} → ${esc(S.to.name)}</b><span><button class="btn sm" id="rfav" aria-label="Favourite route">${isFav ? '★' : '☆'}</button> <button class="btn sm" id="rref" aria-label="Refresh">↻</button></span></div>
+  el.innerHTML = `<div class="route"><b>${esc(S.from.name)} → ${esc(S.to.name)}</b><span style="white-space:nowrap"><button class="btn sm" id="rfav" aria-label="Favourite route">${isFav ? '★' : '☆'}</button> <button class="btn sm" id="rref" aria-label="Refresh">↻</button></span></div>
   ${srcLine(R.sources)}
   <div class="tbar"><button class="btn sm" id="rprev">‹ Earlier</button><button class="mid" id="rwhen">${esc(whenTxt)} ✎</button><button class="btn sm" id="rnext">Later ›</button></div>
   <div id="redit"></div>

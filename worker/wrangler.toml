@@ -1,0 +1,11 @@
+name = "dticket-route"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[alias]
+"cross-fetch" = "./shims/fetch.js"
+"node-fetch" = "./shims/fetch.js"
+"crypto" = "./shims/crypto.js"
+"https" = "./shims/empty.js"
+"tls" = "./shims/empty.js"
