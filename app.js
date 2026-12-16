@@ -47,6 +47,9 @@ function timeCell(rt, sch) {
   return h;
 }
 const delayTxt = (rt, sch) => { if (!rt || !sch) return ''; const m = mins(rt, sch); return m > 0 ? `<span class="late">+${m}</span>` : m < 0 ? `<span class="warn">${m}</span>` : ''; };
+const km = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b[0] - a[0]) * t, dLo = (b[1] - a[1]) * t;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const gmaps = (to, from, mode) => 'https://www.google.com/maps/dir/?api=1' + (from ? `&origin=${from.lat},${from.lon}` : '') + `&destination=${to.lat},${to.lon}&travelmode=${mode || 'walking'}`;
 const localInput = dt => { const x = new Date(dt); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 
 /* ---------------- API ---------------- */
@@ -267,7 +270,7 @@ $('to').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
 function locate() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('Location not available'));
-    navigator.geolocation.getCurrentPosition(p => { S.myPos = [+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5)]; store.set('lastPos', S.myPos); res(S.myPos); },
+    navigator.geolocation.getCurrentPosition(p => { S.myPos = [+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5)]; S.posAt = Date.now(); store.set('lastPos', S.myPos); res(S.myPos); },
       e => rej(e), {enableHighAccuracy:true, timeout:12000, maximumAge:30000});
   });
 }
@@ -427,6 +430,17 @@ function openJourney(it, params, keepTrack) {
   if (!keepTrack) stopTrack(true);
   renderJourney(); show('journey');
   liveCheck();
+  freshPos().then(ok => { if (ok && S.view === 'journey') renderJourney(); });
+}
+async function freshPos() {
+  if (S.posAt && Date.now() - S.posAt < 5 * 60000) return true;
+  try { const st = navigator.permissions && await navigator.permissions.query({name:'geolocation'}); if (!st || st.state !== 'granted') return false; await locate(); return true; }
+  catch (e) { return false; }
+}
+// is the user near the journey's first stop right now (within 10 km, with a recent position)?
+function nearStart(it) {
+  const f = tLegs(it)[0]; if (!f || !S.myPos || !S.posAt || Date.now() - S.posAt > 10 * 60000 || f.from.lat == null) return null;
+  const dist = km(S.myPos, [f.from.lat, f.from.lon]); return dist <= 10 ? {dist, stop:f.from} : null;
 }
 function trk(p) {
   if (!p) return ''; const t = p.track || p.scheduledTrack; if (!t) return '';
@@ -483,7 +497,10 @@ function progHTML(l) {
 }
 function walkHTML(l, i, n) {
   const w = walkInfo(l), from = l.from, to = l.to;
-  const g = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lon}&destination=${to.lat},${to.lon}&travelmode=walking`;
+  // first walk: from the user's location, only when they're near; other walks: only if they're real walks
+  let g = null, gl = 'Open walk in Google Maps ↗';
+  if (i === 0) { if (nearStart(S.cur)) { g = gmaps(to); gl = 'Directions from my location ↗'; } }
+  else if ((l.duration || 0) >= 180 || (l.distance || 0) >= 250) g = gmaps(to, from);
   const dirs = (l.steps || []).filter(s => s.distance >= 15 || ['STAIRS','ELEVATOR'].includes(s.relativeDirection)).slice(0, 25).map(s => {
     const dir = {LEFT:'Turn left', HARD_LEFT:'Sharp left', SLIGHTLY_LEFT:'Bear left', RIGHT:'Turn right', HARD_RIGHT:'Sharp right', SLIGHTLY_RIGHT:'Bear right', CONTINUE:'Continue', DEPART:'Start', STAIRS:'Take the stairs', ELEVATOR:'Take the lift', UTURN_LEFT:'U-turn', UTURN_RIGHT:'U-turn', CIRCLE_CLOCKWISE:'Roundabout', CIRCLE_COUNTERCLOCKWISE:'Roundabout'}[s.relativeDirection] || 'Continue';
     return `<li>${esc(dir)}${s.streetName && !/^\d+$/.test(s.streetName) ? ' on ' + esc(s.streetName) : ''} · ${Math.round(s.distance)} m${s.elevationUp > 2 ? ` ↗${Math.round(s.elevationUp)} m` : ''}</li>`;
@@ -491,7 +508,7 @@ function walkHTML(l, i, n) {
   const bits = [`${Math.max(1, Math.round(l.duration / 60))} min`]; if (l.distance) bits.push(`${Math.round(l.distance)} m`);
   if (l.steps && l.steps.length) { bits.push(w.feel + (w.up ? ` (↗${w.up} m ↘${w.down} m)` : '')); if (w.stairs) bits.push(`${w.stairs}× stairs`); if (w.lift) bits.push(`${w.lift}× lift`); }
   return `<div class="walkt">🚶 <b>Walk</b>${i === 0 ? ` from ${esc(from.name === 'START' ? 'start' : from.name)}` : ''}${i === n - 1 ? ` to ${esc(to.name === 'END' ? 'destination' : to.name)}` : ''} <span class="wl">· ${esc(bits.join(' · '))}</span>
-    <div class="tl" style="margin-top:4px"><a href="${esc(g)}" target="_blank" rel="noopener">Open in Google Maps ↗</a></div>
+    ${g ? `<div class="tl" style="margin-top:4px"><a href="${esc(g)}" target="_blank" rel="noopener">${gl}</a></div>` : ''}
     ${dirs ? `<details><summary>Step-by-step directions</summary><ol>${dirs}</ol></details>` : ''}</div>`;
 }
 function renderJourney() {
@@ -511,6 +528,11 @@ function renderJourney() {
   h += `<div class="route"><b>${esc(hm(it.startTime))} → ${esc(hm(it.endTime))}${dayLabel(it.startTime) ? ' · ' + esc(dayLabel(it.startTime)) : ''}</b><span class="mut">${esc(dur(it.duration))} · ${it.transfers} change${it.transfers === 1 ? '' : 's'}${A.xfers.length ? relBadge(A.rel) : ''}</span></div>`;
   h += `<div class="srcs">${(it._src || ['transitous']).map(s => `<span class="y">${esc(SRC_NAME[s] || s)}</span>`).join('')}</div>`;
   h += `<div id="map"></div>`;
+  const ns = nearStart(it);
+  if (ns && isTransit(it.legs[0]) && ns.dist > 0.15) {
+    const mode = ns.dist <= 2.5 ? 'walking' : 'transit';
+    h += `<div class="leg"><div></div><div class="bar w"></div><div class="walkt">📍 You're ${ns.dist < 1 ? Math.round(ns.dist * 1000) + ' m' : ns.dist.toFixed(1) + ' km'} from ${esc(ns.stop.name)}<div class="tl" style="margin-top:4px"><a href="${esc(gmaps(ns.stop, null, mode))}" target="_blank" rel="noopener">Directions from my location ↗</a></div></div></div>`;
+  }
   it.legs.forEach((l, i) => {
     if (!isTransit(l)) {
       if ((l.duration || 0) < 45 && i > 0 && i < it.legs.length - 1) return;
@@ -671,7 +693,7 @@ function startTrack() {
   clearInterval(S.timer); S.timer = setInterval(tick, 60000);
   clearInterval(S.agoT); S.agoT = setInterval(() => { const s = $('jlive'); if (s && S.track && S.lastUpd) { const a = Math.round((Date.now() - S.lastUpd) / 1000); s.textContent = `Live tracking · updated ${a < 60 ? a + 's' : Math.round(a / 60) + ' min'} ago`; } }, 5000);
   try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => { S.wl = w; }).catch(() => {}); } catch (e) {}
-  if (navigator.geolocation && S.watchId == null) S.watchId = navigator.geolocation.watchPosition(p => { S.myPos = [p.coords.latitude, p.coords.longitude]; }, () => {}, {enableHighAccuracy:true, maximumAge:20000});
+  if (navigator.geolocation && S.watchId == null) S.watchId = navigator.geolocation.watchPosition(p => { S.myPos = [p.coords.latitude, p.coords.longitude]; S.posAt = Date.now(); }, () => {}, {enableHighAccuracy:true, maximumAge:20000});
 }
 function stopTrack(silent) {
   S.track = false; clearInterval(S.timer); clearInterval(S.agoT); store.del('tracked');
