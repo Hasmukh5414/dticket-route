@@ -5,7 +5,7 @@ A Deutschlandticket-first live journey planner for Germany, as an installable we
 
 - Deutschlandticket routes first (RE, RB, S-Bahn, U-Bahn, tram, bus, ferry); routes that need ICE/IC, FlixTrain or mountain railways are listed separately with € and buy links
 - Live delays, cancellations and platform changes from DELFI (every German operator) via [Transitous](https://transitous.org) (MOTIS, RAPTOR-based routing)
-- Optional live-data server compares DB (bahn.de / DB Navigator, D-Ticket-only mode) and regional systems (VRN, saarVV, S-Bahn München, RMV, NVV, VBB, BVG, mobil.nrw, NAH.SH, VBN, VMT, INSA, AVV, VSN, INVG, RSAG, VOS)
+- Optional live-data server compares DB (bahn.de / DB Navigator, D-Ticket-only mode) and regional systems, picked automatically from where you travel: EFA systems (Bayern-Fahrplan, bwegt Baden-Württemberg, VRR NRW, VRN, VVO Sachsen, efa.de Niedersachsen/Bremen) and HAFAS systems (saarVV, S-Bahn München, RMV, NVV, VBB, BVG, mobil.nrw, NAH.SH, VBN, VMT, INSA, AVV, VSN, INVG, RSAG, VOS)
 - Live tracking every minute with automatic re-planning, notifications, live vehicle position on a map, full trip view, departure boards
 - Walking detail: distance, uphill/downhill, stairs and lifts, step-by-step directions, Google Maps link; options for walking speed, avoiding hills, step-free, bikes and extra change time
 - Earlier/later connections, editable time, sorting (best, departure, arrival, fewest changes, least walking), reliability rating, saved journeys and favourite routes

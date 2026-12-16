@@ -53,6 +53,10 @@ const db = () => clients.db || (clients.db = createDb(dbProfile, UA, {enrichStat
 const reg = r => clients[r.id] || (clients[r.id] = createHafas(r.profile, UA));
 const inBox = (b, lat, lon) => lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3];
 const regionsFor = (...pts) => REGIONS.filter(r => pts.some(p => p && inBox(r.bbox, p[0], p[1])));
+const efaFor = (...pts) => EFA_PROVIDERS.filter(r => pts.some(p => p && inBox(r.bbox, p[0], p[1])));
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+// DHID (national stop id) from DELFI/EFA ids like "de-DELFI_de:07312:9035:3:3" -> "de:07312:9035"
+const dhid = id => { const m = /(de:\d{5}:\d+)/.exec(String(id || '')); return m ? m[1] : null; };
 
 const withTimeout = (p, ms, label) => Promise.race([
 	p,
@@ -60,6 +64,7 @@ const withTimeout = (p, ms, label) => Promise.race([
 ]);
 
 import {iso, mapJourney} from './map.js';
+import {EFA_PROVIDERS, efaJourneys, efaBoard} from './efa.js';
 
 // ---------- journeys ----------
 const loc = (p, name) => ({type: 'location', latitude: p[0], longitude: p[1], address: name || `${p[0]},${p[1]}`});
@@ -74,6 +79,10 @@ async function handleJourneys(q) {
 	const arrive = q.get('arriveBy') === 'true';
 	const base = {results: 6, stopovers: true, remarks: true, ...(arrive ? {arrival: when} : {departure: when})};
 	const tasks = [['db', 'DB', () => journeysFrom(db(), 'db', from, to, {...base, deutschlandTicketConnectionsOnly: true})]];
+	// regional EFA systems covering start, destination or the middle of the route – chosen automatically
+	for (const pv of efaFor(from.p, to.p, mid(from.p, to.p))) {
+		tasks.push([pv.id, pv.name, () => efaJourneys(pv, from.p, to.p, when, arrive, UA)]);
+	}
 	for (const r of regionsFor(from.p, to.p)) {
 		const products = {};
 		for (const pr of r.profile.products || []) {
@@ -85,7 +94,7 @@ async function handleJourneys(q) {
 }
 
 // ---------- live check of specific legs ----------
-const norm = s => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/^(BUS|STR|TRAM)/, '');
+const norm = s => String(s || '').toUpperCase().replace(/\(.*?\)/g, '').replace(/\s+/g, '').replace(/^(BUS|STR|TRAM)(?=\d)/, '');
 async function board(client, kind, p, name, when) {
 	const near = await client.nearby({type: 'location', latitude: p[0], longitude: p[1]}, {results: 3, distance: 600, poi: false});
 	const st = (name && near.find(s => s.name && name.split(/[ ,]/)[0] && s.name.toLowerCase().includes(name.split(/[ ,]/)[0].toLowerCase()))) || near[0];
@@ -113,10 +122,27 @@ async function check(client, src, legs) {
 	}
 	return out;
 }
+async function efaCheck(pv, legs) {
+	const out = [];
+	for (const l of legs) {
+		const r = {};
+		for (const kind of ['dep', 'arr']) {
+			const s = kind === 'dep' ? l.from : l.to; const id = s && (dhid(s.stopId) || dhid(s.parentId));
+			if (!id || s.lat == null || !inBox(pv.bbox, s.lat, s.lon)) continue;
+			const sched = new Date(kind === 'dep' ? l.schedDep : l.schedArr);
+			const list = await efaBoard(pv, id, kind, sched, UA);
+			const m = list.find(x => norm(x.line) === norm(l.line) && Math.abs(new Date(x.planned) - sched) <= 90000);
+			if (m) r[kind] = {when: m.when, planned: m.planned, delay: m.delay, platform: m.platform, plannedPlatform: m.plannedPlatform, cancelled: m.cancelled};
+		}
+		out.push(r);
+	}
+	return out;
+}
 async function handleCheck(body) {
 	const legs = (body.legs || []).slice(0, 4);
 	const pts = legs.flatMap(l => [l.from && [l.from.lat, l.from.lon], l.to && [l.to.lat, l.to.lon]]).filter(Boolean);
 	const tasks = [['db', 'DB', () => check(db(), 'db', legs)]];
+	for (const pv of efaFor(...pts)) tasks.push([pv.id, pv.name, () => efaCheck(pv, legs)]);
 	for (const r of regionsFor(...pts).slice(0, 3)) tasks.push([r.id, r.name, () => check(reg(r), r.id, legs)]);
 	return collect(tasks, 15000);
 }
@@ -154,7 +180,7 @@ export default {
 		const url = new URL(req.url);
 		try {
 			if (url.pathname === '/health') {
-				return json(req, {ok: true, regions: REGIONS.map(r => r.name)});
+				return json(req, {ok: true, regions: [...EFA_PROVIDERS.map(r => r.name), ...REGIONS.map(r => r.name)]});
 			}
 			if (url.pathname === '/journeys') {
 				const cache = caches.default;

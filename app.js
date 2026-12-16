@@ -12,7 +12,7 @@ const BAD_AGENCY = /flix|zugspitz|seilbahn|bergbahn|westbahn|eurostar|thalys|fer
 const MODE_COLOR = {BUS:'#7b2a8c',TRAM:'#c8102e',SUBWAY:'#0062a8',SUBURBAN:'#138a36',REGIONAL_RAIL:'#5c5c5c',REGIONAL_FAST_RAIL:'#5c5c5c',RAIL:'#5c5c5c',FERRY:'#00809d',LONG_DISTANCE:'#111',HIGHSPEED_RAIL:'#111'};
 const EUROPE = new Set('DE AT CH NL BE LU FR DK PL CZ IT LI'.split(' '));
 const DE_CENTER = '51.16,10.45';
-const SRC_NAME = {transitous:'DELFI', db:'DB', vrn:'VRN', saar:'saarVV', sbm:'S-Bahn München', rmv:'RMV', nvv:'NVV', vbb:'VBB', nahsh:'NAH.SH', vbn:'VBN', vmt:'VMT', insa:'INSA', avv:'AVV', vsn:'VSN', nrw:'mobil.nrw', bvg:'BVG', invg:'INVG', rsag:'RSAG', vos:'VOS'};
+const SRC_NAME = {transitous:'DELFI', db:'DB', vrn:'VRN', saar:'saarVV', sbm:'S-Bahn München', rmv:'RMV', nvv:'NVV', vbb:'VBB', nahsh:'NAH.SH', vbn:'VBN', vmt:'VMT', insa:'INSA', avv:'AVV', vsn:'VSN', nrw:'mobil.nrw', bvg:'BVG', invg:'INVG', rsag:'RSAG', vos:'VOS', bayern:'Bayern-Fahrplan', bw:'bwegt', vrr:'VRR', vrnefa:'VRN', vvo:'VVO', nds:'efa.de'};
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -101,7 +101,7 @@ async function workerCheck(legs) {
   try {
     return await getJSON(`${workerUrl.replace(/\/$/, '')}/check`, {method:'POST', signal:ctl.signal, headers:{'Content-Type':'application/json', Accept:'application/json'},
       body:JSON.stringify({legs:legs.map(l => ({line:lname(l), schedDep:l.scheduledStartTime, schedArr:l.scheduledEndTime,
-        from:{lat:l.from.lat, lon:l.from.lon, name:l.from.name}, to:{lat:l.to.lat, lon:l.to.lon, name:l.to.name}}))})});
+        from:{lat:l.from.lat, lon:l.from.lon, name:l.from.name, stopId:l.from.stopId, parentId:l.from.parentId}, to:{lat:l.to.lat, lon:l.to.lon, name:l.to.name, stopId:l.to.stopId, parentId:l.to.parentId}}))})});
   } catch (e) { return null; } finally { clearTimeout(tm); }
 }
 
