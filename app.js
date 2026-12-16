@@ -60,7 +60,7 @@ async function getJSON(url, o) {
 }
 const SPEED = {slow:1.0, normal:1.3, fast:1.6};
 function planParams(extra) {
-  const p = {numItineraries:'6', detailedTransfers:'true', maxPreTransitTime:'1500', maxPostTransitTime:'1500',
+  const p = {numItineraries:'6', detailedTransfers:'true', directModes:'WALK', maxDirectTime:'2700', maxPreTransitTime:'1500', maxPostTransitTime:'1500',
     elevationCosts:opts.hills, pedestrianSpeed:String(SPEED[opts.speed] || 1.3), language:'de'};
   if (opts.wheelchair) p.pedestrianProfile = 'WHEELCHAIR';
   if (opts.bike) p.requireBikeTransport = 'true';
@@ -198,6 +198,12 @@ function mergeInto(base, other, src) {
     bestLive(l); });
   fixTimes(base);
 }
+// a connection is pointless if another leaves later (or same), arrives earlier (or same) and needs no more changes
+function prune(its) {
+  return its.filter(a => !its.some(b => b !== a && dtOK(b) === dtOK(a) && !analyze(b).broken &&
+    +d(b.startTime) >= +d(a.startTime) && +d(b.endTime) <= +d(a.endTime) && b.transfers <= a.transfers &&
+    (+d(b.startTime) > +d(a.startTime) || +d(b.endTime) < +d(a.endTime) || b.transfers < a.transfers)));
+}
 function mergeAll(lists) {
   // lists: [{src, its}] — Transitous first so its richer data (maps, walking) is the base
   const map = new Map(), out = [];
@@ -305,8 +311,11 @@ function saveRecent() {
 function llOf(p) { if (p.ll) return p.ll; if (/^-?\d/.test(p.place)) return p.place; return ''; }
 async function search(mode) {
   // mode: undefined (new search), 'earlier', 'later', 'refresh'
+  freshPos().catch(() => {});
   $('herr').innerHTML = '';
   if (!S.from || !S.to) { $('herr').innerHTML = '<div class="err">Pick a start and a destination from the suggestions.</div>'; return; }
+  if (S.from.place === S.to.place || (llOf(S.from) && llOf(S.to) && km(llOf(S.from).split(',').map(Number), llOf(S.to).split(',').map(Number)) < 0.05)) {
+    $('herr').innerHTML = '<div class="err">Start and destination are the same place. Pick a different destination.</div>'; return; }
   const btn = $('go'); if (!mode) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Checking all sources…'; }
   let base = {fromPlace:S.from.place, toPlace:S.to.place};
   let time = null, arriveBy = false;
@@ -338,7 +347,7 @@ async function search(mode) {
     } else if (W && W.error) sources.worker = {ok:false, name:'DB & regional', err:W.error};
     const all = mergeAll(lists);
     const now = Date.now() - 2 * 60000;
-    let ok = all.filter(dtOK), paid = all.filter(x => !dtOK(x));
+    let ok = prune(all.filter(dtOK)), paid = prune(all.filter(x => !dtOK(x)));
     if (!time) { ok = ok.filter(x => d(x.startTime) > now); paid = paid.filter(x => d(x.startTime) > now); }
     if (mode === 'earlier' || mode === 'later') {
       const seen = new Set(S.res.its.concat(S.res.paid).map(sigIt));
@@ -346,7 +355,8 @@ async function search(mode) {
       Object.assign(S.res, {its:ok, paid, sources});
       if (mode === 'earlier') { S.res.prevD = D.previousPageCursor; S.res.prevP = P.previousPageCursor; } else { S.res.nextD = D.nextPageCursor; S.res.nextP = P.nextPageCursor; }
     } else {
-      S.res = {its:ok, paid, sources, params:p, arriveBy, time, prevD:D.previousPageCursor, nextD:D.nextPageCursor, prevP:P.previousPageCursor, nextP:P.nextPageCursor};
+      const direct = (D.direct || []).find(x => x.legs && x.legs.length === 1 && x.legs[0].mode === 'WALK') || null;
+      S.res = {its:ok, paid, direct, sources, params:p, arriveBy, time, prevD:D.previousPageCursor, nextD:D.nextPageCursor, prevP:P.previousPageCursor, nextP:P.nextPageCursor};
       if (!mode) saveRecent();
     }
     renderResults();
@@ -365,32 +375,81 @@ function chipFor(l, attrs) {
   const bg = l.routeColor ? '#' + l.routeColor : (MODE_COLOR[l.mode] || '#333'), fg = l.routeTextColor ? '#' + l.routeTextColor : '#fff';
   return `<span class="chip${isPaid(l) ? ' paid' : ''}" style="background:${esc(bg)};color:${esc(fg)}" ${attrs || ''}>${isPaid(l) ? '€ ' : ''}${esc(lname(l))}</span>`;
 }
+// how long it takes the user to reach the first stop from where they are (only if near and position is fresh)
+function reachInfo(it) {
+  const ns = nearStart(it); if (!ns || S.from.name === 'My location' && !isTransit(it.legs[0])) return null;
+  const f = tLegs(it)[0]; const walkMin = ns.dist < 0.08 ? 0 : Math.ceil(ns.dist * 1.3 / ((SPEED[opts.speed] || 1.3) * 0.06));
+  if (walkMin > 40) return null;
+  const leaveIn = Math.floor((d(f.startTime) - Date.now()) / 60000) - walkMin - 1;
+  return {walkMin, leaveIn};
+}
 function itinSummary(it) {
   const A = analyze(it), f = tLegs(it)[0] || it.legs[0];
   const depS = it.legs[0].scheduledStartTime, arrS = it.legs[it.legs.length - 1].scheduledEndTime;
   const dDep = mins(it.startTime, depS), dArr = mins(it.endTime, arrS), day = dayLabel(it.startTime);
   const chips = it.legs.map(l => isTransit(l) ? chipFor(l) : (l.duration > 150 ? `<span class="chip walk">🚶 ${Math.round(l.duration / 60)}</span>` : '')).filter(Boolean).join('<span class="sep">›</span>');
   const src = (it._src || ['transitous']).map(s => SRC_NAME[s] || s);
+  const ri = S.from.name !== 'My location' ? reachInfo(it) : null;
+  const longWait = A.xfers.filter(x => x.margin >= 30);
   return `${day ? `<div class="meta" style="margin:0 0 2px">${esc(day)}</div>` : ''}<div class="t"><span class="big">${esc(hm(it.startTime))}</span>${dDep ? `<span class="old">${esc(hm(depS))}</span>` : ''}<span class="mut">→</span><span class="big">${esc(hm(it.endTime))}</span>${dArr ? `<span class="old">${esc(hm(arrS))}</span>` : ''}</div>
   <div class="meta">${esc(dur(it.duration))} · ${it.transfers} change${it.transfers === 1 ? '' : 's'}${A.xfers.length ? relBadge(A.rel) : ''} · ${A.live ? '<span class="ok">● live</span>' : 'timetable'}${dArr > 0 ? ` · <span class="late">+${dArr}</span>` : ''}${f && f.from && f.from.track ? ' · Pl. ' + esc(f.from.track) : ''}</div>
   <div class="chips">${chips}</div>
   <div class="srcs" style="margin-top:6px">${src.map(s => `<span>${esc(s)}</span>`).join('')}</div>
   ${dtOK(it) ? '' : `<div class="risk paidt">€ Extra ticket needed for ${esc(it.legs.filter(isPaid).map(lname).join(', '))}</div>`}
   ${it.legs.some(abroad) ? '<div class="risk warn">Part of this route is outside Germany – check ticket validity</div>' : ''}
+  ${ri ? (ri.leaveIn < 0 ? `<div class="risk late">You probably can't make this one – it's ${ri.walkMin} min to ${esc(tLegs(it)[0].from.name)}</div>` : `<div class="risk ok">Leave ${ri.leaveIn <= 0 ? 'now' : 'in ' + ri.leaveIn + ' min'} (${ri.walkMin} min to the stop)</div>`) : ''}
+  ${longWait.length ? `<div class="risk warn">Long wait: ${longWait.map(x => `${x.margin} min at ${esc(x.at)}`).join(', ')}</div>` : ''}
+  ${S.res && S.res.direct && +d(S.res.direct.endTime) <= +d(it.endTime) && it.legs.some(isTransit) ? `<div class="risk ok">🚶 Walking is faster (${Math.round(S.res.direct.duration / 60)} min)</div>` : ''}
   ${A.broken ? `<div class="risk late">⚠ ${A.broken.type === 'cancel' ? 'A train or bus on this route is cancelled' : esc(xtxt(A.broken.x))}</div>` : A.worst && A.worst.margin < 3 ? `<div class="risk warn">Tight change at ${esc(A.worst.at)}: ${A.worst.margin} min</div>` : ''}`;
 }
 function srcLine(sources) {
   return `<div class="srcs">Checked: ${Object.entries(sources || {}).map(([id, s]) => `<span class="${s.ok ? 'y' : 'n'}" title="${esc(s.err || '')}">${esc(SRC_NAME[id] || s.name || id)}</span>`).join('')}${!workerUrl ? '<span>DB &amp; regional: server not connected</span>' : ''}</div>`;
 }
+// general "do I even need transit?" rules, shown above the results
+function smartHints(R, its) {
+  let h = '';
+  if (!its.length && !R.direct && !(R.paid || []).length) h += '<div class="info">Nothing found. If your start or destination is an address far from any stop, try picking the nearest station instead.</div>';
+  if (its.length && (S.when === 'now' && !R.time)) {
+    const first = Math.min(...its.map(x => +d(x.startTime)));
+    if (!sameDay(new Date(first), new Date()) || first - Date.now() > 3 * 3600000)
+      h += `<div class="alert amber"><b>No more Deutschlandticket connections ${sameDay(new Date(first), new Date()) ? 'for the next few hours' : 'today'}</b>The next one leaves ${esc(dayLabel(new Date(first).toISOString()) || 'today')} at ${esc(hm(new Date(first).toISOString()))}.${(R.paid || []).some(x => +d(x.startTime) < first) ? ' There are earlier options with an extra ticket below.' : ''}</div>`;
+  }
+  if (R.arriveBy && R.time && its.length) {
+    const best = its.filter(x => +d(x.endTime) <= +d(R.time)).sort((a, b) => d(b.startTime) - d(a.startTime))[0];
+    if (best) h += `<div class="info">Latest Deutschlandticket option: leave ${esc(hm(best.startTime))}, arrive ${esc(hm(best.endTime))} – ${mins(R.time, best.endTime)} min before ${esc(hm(R.time))}.</div>`;
+  }
+  const toLL = llOf(S.to), fromLL = llOf(S.from), isNow = S.when === 'now' && !R.time;
+  const pos = S.myPos && S.posAt && Date.now() - S.posAt < 10 * 60000 ? S.myPos : null;
+  if (isNow && pos && toLL) {
+    const dTo = km(pos, toLL.split(',').map(Number));
+    if (dTo <= 0.4) h += `<div class="alert amber"><b>📍 You seem to be at your destination already</b>You're about ${Math.round(dTo * 1000)} m from ${esc(S.to.name)} – no bus or train needed.<div class="tl"><a href="${esc(gmaps({lat:toLL.split(',')[0], lon:toLL.split(',')[1]}))}" target="_blank" rel="noopener">Walk there in Google Maps ↗</a></div></div>`;
+    else if (fromLL && S.from.name !== 'My location') {
+      const dFrom = km(pos, fromLL.split(',').map(Number));
+      if (dFrom > 1 && dFrom <= 10) h += `<div class="info">You're ${dFrom.toFixed(1)} km from ${esc(S.from.name)}. <button class="btn sm" id="rfromhere">Plan from my location instead</button></div>`;
+    }
+  }
+  const w = R.direct;
+  if (w) {
+    const bestArr = its.length ? Math.min(...its.map(x => +d(x.endTime))) : Infinity;
+    const walkArr = +d(w.endTime), m = Math.round(w.duration / 60), wl = w.legs[0];
+    if (walkArr <= bestArr + 3 * 60000 || m <= 12) {
+      const wi = walkInfo(wl);
+      h += `<div class="alert" style="background:var(--green);color:#fff"><b>🚶 Just walk: ${m} min${wl.distance ? ` (${(wl.distance / 1000).toFixed(1)} km)` : ''}</b>${walkArr <= bestArr ? 'Walking gets you there as fast as or faster than any bus or train.' : 'It\'s a short walk – the bus saves little time.'}${wl.steps && wl.steps.length ? ` ${esc(wi.feel)}${wi.up ? ` (↗${wi.up} m)` : ''}.` : ''}<div class="tl"><a href="${esc(gmaps(wl.to, S.from.name === 'My location' ? null : wl.from))}" target="_blank" rel="noopener" style="background:#fff;color:#111">Walking route in Google Maps ↗</a></div></div>`;
+    }
+  }
+  return h;
+}
 function renderResults() {
   const R = S.res, el = $('v-results'); const sorter = SORTS[S.sort] || SORTS.best;
-  const its = R.its.slice().sort(sorter), paid = R.paid.slice().sort(SORTS.arrival);
+  const bad = it => (analyze(it).broken ? 2 : 0) + ((reachInfo(it) || {leaveIn:0}).leaveIn < 0 ? 1 : 0);
+  const its = R.its.slice().sort((a, b) => bad(a) - bad(b) || sorter(a, b)), paid = R.paid.slice().sort(SORTS.arrival);
   const bestArr = its.length ? Math.min(...its.map(x => +d(x.endTime))) : Infinity;
   const paidShow = paid.filter(x => its.length < 2 || +d(x.endTime) < bestArr - 5 * 60000).slice(0, 4);
   const whenTxt = S.when === 'now' && !R.time ? 'Now' : `${R.arriveBy ? 'Arrive' : 'Depart'} ${hm(R.time)}${dayLabel(R.time) ? ' · ' + dayLabel(R.time) : ''}`;
   const isFav = store.get('favs', []).some(x => x.from.place === S.from.place && x.to.place === S.to.place);
-  el.innerHTML = `<div class="route"><b>${esc(S.from.name)} → ${esc(S.to.name)}</b><span style="white-space:nowrap"><button class="btn sm" id="rfav" aria-label="Favourite route">${isFav ? '★' : '☆'}</button> <button class="btn sm" id="rref" aria-label="Refresh">↻</button></span></div>
+  el.innerHTML = `<div class="route"><b>${esc(S.from.name)} → ${esc(S.to.name)}</b><span style="white-space:nowrap"><button class="btn sm" id="rfav" aria-label="Favourite route">${isFav ? '★' : '☆'}</button> <button class="btn sm" id="rref" aria-label="Refresh">↻</button> <button class="btn sm" id="rret" aria-label="Return trip">⇄</button></span></div>
   ${srcLine(R.sources)}
+  ${smartHints(R, its)}
   <div class="tbar"><button class="btn sm" id="rprev">‹ Earlier</button><button class="mid" id="rwhen">${esc(whenTxt)} ✎</button><button class="btn sm" id="rnext">Later ›</button></div>
   <div id="redit"></div>
   <div class="sortb" role="group" aria-label="Sort">${[['best','Best'],['departure','Departure'],['arrival','Arrival'],['transfers','Fewest changes'],['walk','Least walking']].map(([k, t]) => `<button data-s="${k}" aria-pressed="${S.sort === k}">${t}</button>`).join('')}</div>
@@ -404,6 +463,8 @@ function renderResults() {
     if (t.id === 'rprev') search('earlier'); else if (t.id === 'rnext' || t.id === 'rmore') search('later');
     else if (t.id === 'rref') search('refresh');
     else if (t.id === 'rfav') toggleFav();
+    else if (t.id === 'rret') { [S.from, S.to] = [S.to, S.from]; $('from').value = S.from.name; $('to').value = S.to.name; setWhen('now'); search(); }
+    else if (t.id === 'rfromhere') { S.from = {name:'My location', place:S.myPos.join(','), ll:S.myPos.join(',')}; $('from').value = 'My location'; search('refresh'); }
     else if (t.id === 'rwhen') editWhen();
     else if (t.dataset.s) { S.sort = t.dataset.s; store.set('sort', S.sort); renderResults(); }
   };
