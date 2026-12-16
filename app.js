@@ -10,7 +10,7 @@ const BAD_MODES = new Set(['HIGHSPEED_RAIL','LONG_DISTANCE','NIGHT_RAIL','COACH'
 const BAD_NAME = /^(ICE|IC|EC|ECE|EN|NJ|RJ|RJX|TGV|FLX|IR|WB|THA|EST)(\s|\d|$)/i;
 const BAD_AGENCY = /flix|zugspitz|seilbahn|bergbahn|westbahn|eurostar|thalys|fernverkehr|nightjet/i;
 const MODE_COLOR = {BUS:'#7b2a8c',TRAM:'#c8102e',SUBWAY:'#0062a8',SUBURBAN:'#138a36',REGIONAL_RAIL:'#5c5c5c',REGIONAL_FAST_RAIL:'#5c5c5c',RAIL:'#5c5c5c',FERRY:'#00809d',LONG_DISTANCE:'#111',HIGHSPEED_RAIL:'#111'};
-const EUROPE = new Set('DE AT CH NL BE LU FR DK PL CZ IT LI SI HU SK SE NO FI ES PT HR GB IE'.split(' '));
+const EUROPE = new Set('DE AT CH NL BE LU FR DK PL CZ IT LI'.split(' '));
 const DE_CENTER = '51.16,10.45';
 const SRC_NAME = {transitous:'DELFI', db:'DB', vrn:'VRN', saar:'saarVV', sbm:'S-Bahn München', rmv:'RMV', nvv:'NVV', vbb:'VBB', nahsh:'NAH.SH', vbn:'VBN', vmt:'VMT', insa:'INSA', avv:'AVV', vsn:'VSN', nrw:'mobil.nrw', bvg:'BVG', invg:'INVG', rsag:'RSAG', vos:'VOS'};
 
@@ -72,7 +72,7 @@ async function geocode(text) {
   const p = new URLSearchParams({text, language:'de', place:S.myPos ? S.myPos.join(',') : DE_CENTER, placeBias:S.myPos ? '1.5' : '1', numResults:'40'});
   const r = await getJSON(`${API}/api/v1/geocode?${p}`);
   // keep only places inside Europe (by coordinates, since some results have no country code)
-  const inEurope = m => m.lat >= 34 && m.lat <= 71.5 && m.lon >= -11 && m.lon <= 32 && (!m.country || EUROPE.has(String(m.country).toUpperCase()));
+  const inEurope = m => m.lat >= 43 && m.lat <= 57.5 && m.lon >= -2 && m.lon <= 24 && (!m.country || EUROPE.has(String(m.country).toUpperCase()));
   const inDE = m => m.country ? m.country === 'DE' : (m.lat >= 47.2 && m.lat <= 55.1 && m.lon >= 5.8 && m.lon <= 15.1);
   return r.filter(inEurope).sort((a, b) => inDE(b) - inDE(a) || (b.type === 'STOP') - (a.type === 'STOP') || 0);
 }
@@ -251,7 +251,7 @@ function bindField(inp, box, key) {
         box.innerHTML = r.slice(0, 8).map((m, i) => {
           const area = m.areas && m.areas.length ? (m.areas.find(a => a.default) || m.areas[0]).name : '';
           return `<button data-i="${i}"><b>${esc(m.name)}</b><small>${m.type === 'STOP' ? 'Stop' : m.type === 'ADDRESS' ? 'Address' : 'Place'}${area ? ' · ' + esc(area) : ''}${m.country && m.country !== 'DE' ? ' · ' + esc(m.country) : ''}</small></button>`;
-        }).join('') || '<button disabled><small>No matches in Europe</small></button>';
+        }).join('') || '<button disabled><small>No matches in Germany or neighbouring countries</small></button>';
         box.classList.remove('hide');
         box.onclick = e => { const b = e.target.closest('button[data-i]'); if (!b) return; const m = r[+b.dataset.i];
           S[key] = {name:m.name, place:m.type === 'STOP' ? m.id : `${m.lat},${m.lon}`, ll:`${m.lat},${m.lon}`};
