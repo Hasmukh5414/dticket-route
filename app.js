@@ -311,7 +311,7 @@ function saveRecent() {
 function llOf(p) { if (p.ll) return p.ll; if (/^-?\d/.test(p.place)) return p.place; return ''; }
 async function search(mode) {
   // mode: undefined (new search), 'earlier', 'later', 'refresh'
-  freshPos().catch(() => {});
+  const posP = freshPos().catch(() => false);
   $('herr').innerHTML = '';
   if (!S.from || !S.to) { $('herr').innerHTML = '<div class="err">Pick a start and a destination from the suggestions.</div>'; return; }
   if (S.from.place === S.to.place || (llOf(S.from) && llOf(S.to) && km(llOf(S.from).split(',').map(Number), llOf(S.to).split(',').map(Number)) < 0.05)) {
@@ -359,7 +359,10 @@ async function search(mode) {
       S.res = {its:ok, paid, direct, sources, params:p, arriveBy, time, prevD:D.previousPageCursor, nextD:D.nextPageCursor, prevP:P.previousPageCursor, nextP:P.nextPageCursor};
       if (!mode) saveRecent();
     }
+    // wait briefly for the position so location rules can apply; re-render if it arrives later
+    const gotPos = await Promise.race([posP, new Promise(r => setTimeout(() => r('late'), 4000))]);
     renderResults();
+    if (gotPos === 'late') posP.then(ok => { if (ok && S.view === 'results') renderResults(); });
     if (S.view !== 'results') show('results');
     clearInterval(S.resTimer);
     if (S.when === 'now') S.resTimer = setInterval(() => { if (S.view === 'results' && !document.hidden) search('refresh'); }, 60000);
@@ -420,16 +423,19 @@ function smartHints(R, its) {
   }
   const toLL = llOf(S.to), fromLL = llOf(S.from), isNow = S.when === 'now' && !R.time;
   const pos = S.myPos && S.posAt && Date.now() - S.posAt < 10 * 60000 ? S.myPos : null;
+  if (isNow && !pos && !store.get('lastPos', null) && !store.get('locAsked', false)) h += `<div class="info">Allow your location so the app can tell when you're already near your destination or need to leave. <button class="btn sm" id="ruseloc">Use my location</button> <button class="btn sm" id="rnoloc" style="border:0">Not now</button></div>`;
   if (isNow && pos && toLL) {
     const dTo = km(pos, toLL.split(',').map(Number));
-    if (dTo <= 0.4) h += `<div class="alert amber"><b>📍 You seem to be at your destination already</b>You're about ${Math.round(dTo * 1000)} m from ${esc(S.to.name)} – no bus or train needed.<div class="tl"><a href="${esc(gmaps({lat:toLL.split(',')[0], lon:toLL.split(',')[1]}))}" target="_blank" rel="noopener">Walk there in Google Maps ↗</a></div></div>`;
-    else if (fromLL && S.from.name !== 'My location') {
-      const dFrom = km(pos, fromLL.split(',').map(Number));
-      if (dFrom > 1 && dFrom <= 10) h += `<div class="info">You're ${dFrom.toFixed(1)} km from ${esc(S.from.name)}. <button class="btn sm" id="rfromhere">Plan from my location instead</button></div>`;
-    }
+    const dFrom = fromLL ? km(pos, fromLL.split(',').map(Number)) : 99;
+    const dest = {lat:toLL.split(',')[0], lon:toLL.split(',')[1]};
+    const dist = x => x < 1 ? Math.round(x * 1000) + ' m' : x.toFixed(1) + ' km';
+    const walkM = Math.max(1, Math.round(dTo * 1.3 / ((SPEED[opts.speed] || 1.3) * 0.06)));
+    if (dTo <= 0.4) h += `<div class="alert amber"><b>📍 You seem to be at your destination already</b>You're about ${dist(dTo)} from ${esc(S.to.name)} – no bus or train needed.<div class="tl"><a href="${esc(gmaps(dest))}" target="_blank" rel="noopener">Walk there in Google Maps ↗</a></div></div>`;
+    else if (dTo <= 1.5 && dTo < dFrom && S.from.name !== 'My location') h += `<div class="alert amber"><b>📍 You're only ${dist(dTo)} from ${esc(S.to.name)}</b>You're closer to your destination than to ${esc(S.from.name)} – walk there directly in about ${walkM} min.<div class="tl"><a href="${esc(gmaps(dest))}" target="_blank" rel="noopener">Walk from my location ↗</a></div></div>`;
+    else if (S.from.name !== 'My location' && dFrom > 1 && dFrom <= 10) h += `<div class="info">You're ${dist(dFrom)} from ${esc(S.from.name)}. <button class="btn sm" id="rfromhere">Plan from my location instead</button></div>`;
   }
   const w = R.direct;
-  if (w) {
+  if (w && !/You seem to be at|You're only/.test(h)) {
     const bestArr = its.length ? Math.min(...its.map(x => +d(x.endTime))) : Infinity;
     const walkArr = +d(w.endTime), m = Math.round(w.duration / 60), wl = w.legs[0];
     if (walkArr <= bestArr + 3 * 60000 || m <= 12) {
@@ -463,6 +469,8 @@ function renderResults() {
     if (t.id === 'rprev') search('earlier'); else if (t.id === 'rnext' || t.id === 'rmore') search('later');
     else if (t.id === 'rref') search('refresh');
     else if (t.id === 'rfav') toggleFav();
+    else if (t.id === 'ruseloc') { t.innerHTML = '<span class="spin"></span>'; locate().then(() => renderResults()).catch(() => { store.set('locAsked', true); renderResults(); }); }
+    else if (t.id === 'rnoloc') { store.set('locAsked', true); renderResults(); }
     else if (t.id === 'rret') { [S.from, S.to] = [S.to, S.from]; $('from').value = S.from.name; $('to').value = S.to.name; setWhen('now'); search(); }
     else if (t.id === 'rfromhere') { S.from = {name:'My location', place:S.myPos.join(','), ll:S.myPos.join(',')}; $('from').value = 'My location'; search('refresh'); }
     else if (t.id === 'rwhen') editWhen();
@@ -493,10 +501,13 @@ function openJourney(it, params, keepTrack) {
   liveCheck();
   freshPos().then(ok => { if (ok && S.view === 'journey') renderJourney(); });
 }
+// get a fresh position without prompting: only if location was allowed before (iOS reports 'prompt' even when allowed)
 async function freshPos() {
-  if (S.posAt && Date.now() - S.posAt < 5 * 60000) return true;
-  try { const st = navigator.permissions && await navigator.permissions.query({name:'geolocation'}); if (!st || st.state !== 'granted') return false; await locate(); return true; }
-  catch (e) { return false; }
+  if (S.posAt && Date.now() - S.posAt < 3 * 60000) return true;
+  let allowed = !!store.get('lastPos', null);
+  try { const st = navigator.permissions && await navigator.permissions.query({name:'geolocation'}); if (st && st.state === 'granted') allowed = true; if (st && st.state === 'denied') allowed = false; } catch (e) {}
+  if (!allowed) return false;
+  try { await Promise.race([locate(), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 6000))]); return true; } catch (e) { return false; }
 }
 // is the user near the journey's first stop right now (within 10 km, with a recent position)?
 function nearStart(it) {
