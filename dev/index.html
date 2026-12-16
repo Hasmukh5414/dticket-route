@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>D-Ticket Route</title>
+<meta name="description" content="Deutschlandticket-first live journey planner for Germany: regional trains, S-Bahn, U-Bahn, tram and bus, with live delays from DELFI, DB and regional systems, automatic re-planning and live train position.">
+<meta name="theme-color" content="#e4002b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="D-Route">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#686868,#9c9c9c);--line:light-dark(#e3e3e3,#272727);--card:light-dark(#f4f4f4,#181818);--red:#e4002b;--amber:light-dark(#b86600,#ffa928);--green:light-dark(#11803a,#3ccf6e);--gold:#f2b705}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;padding:0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 72px) env(safe-area-inset-left)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.wrap{max-width:720px;margin:0 auto;padding:0 16px}
+.mut{color:var(--mut)}.hide{display:none!important}
+.late{color:var(--red);font-weight:700}.ok{color:var(--green);font-weight:700}.warn{color:var(--amber);font-weight:700}
+.old{text-decoration:line-through;color:var(--mut);font-weight:500}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--red);color:#fff;padding-top:env(safe-area-inset-top);position:sticky;top:0;z-index:20}
+header .wrap{display:flex;align-items:center;gap:10px;min-height:56px}
+header h1{margin:0;font-size:21px;font-weight:800;font-stretch:112%;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:none;border:0;color:#fff;font-weight:700;min-height:44px;min-width:44px;font-size:16px}
+.tag{font-size:12px;font-weight:700;background:#fff;color:var(--red);border-radius:4px;padding:2px 6px;white-space:nowrap}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;background:var(--bg);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs button{flex:1;border:0;background:none;padding:8px 0 10px;font-size:12px;font-weight:700;color:var(--mut);min-height:56px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav.tabs button b{font-size:20px;line-height:1}
+nav.tabs button[aria-current=page]{color:var(--red)}
+</style>
+<header><div class="wrap">
+  <button id="back" class="hide" aria-label="Back">‹ Back</button>
+  <h1 id="ttl">D-Ticket Route</h1>
+  <span class="tag">D-Ticket first</span>
+</div></header>
+
+<style>
+.field{position:relative;border-bottom:2px solid var(--ink)}
+.field label{position:absolute;left:0;top:14px;font-size:13px;font-weight:700;width:46px;color:var(--mut)}
+.field input{width:100%;border:0;background:none;padding:12px 44px 12px 48px;font-size:18px;font-weight:600;min-height:52px}
+.field input:focus{outline:none}.field:focus-within{border-color:var(--red)}
+.field .act{position:absolute;right:0;top:4px;width:44px;height:44px;border:0;background:none;font-size:19px;color:var(--mut)}
+.sug{position:absolute;z-index:15;left:0;right:0;top:100%;background:var(--bg);border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.18);max-height:55vh;overflow:auto}
+.sug button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 12px;min-height:48px}
+.sug b{display:block;font-weight:600}.sug small{color:var(--mut)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:none;padding:8px 12px;min-height:40px;font-weight:700;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+input[type=datetime-local],select,.txt{border:2px solid var(--line);border-radius:6px;background:var(--bg);padding:8px;font-size:16px;min-height:44px}
+.go{width:100%;margin-top:14px;background:var(--red);color:#fff;border:0;border-radius:6px;padding:14px;font-size:18px;font-weight:800;font-stretch:112%;min-height:52px}
+.go:disabled{opacity:.6}
+.btn{border:2px solid var(--ink);background:none;border-radius:6px;padding:8px 12px;font-weight:700;min-height:44px;font-size:15px;white-space:nowrap}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
+.sec{font-size:13px;font-weight:700;color:var(--mut);margin:20px 0 6px}
+.list button.li{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:12px 0;min-height:48px;font-weight:600}
+.favs{display:flex;gap:6px;flex-wrap:wrap}
+.favs button{border:2px solid var(--ink);border-radius:20px;background:none;padding:6px 12px;font-weight:700;font-size:14px;min-height:40px}
+.note{font-size:13px;color:var(--mut);margin-top:24px;border-top:4px solid var(--ink);padding-top:10px}
+.err{background:var(--card);border-left:4px solid var(--red);padding:12px;margin-top:14px}
+.info{background:var(--card);border-left:4px solid var(--amber);padding:10px 12px;margin-top:12px;font-size:14px}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-3px}
+@keyframes sp{to{transform:rotate(1turn)}}
+</style>
+<main class="wrap">
+<section id="v-home">
+  <div class="field" style="margin-top:12px"><label for="from">From</label><input id="from" autocomplete="off" placeholder="Station, stop or address" enterkeyhint="next"><button class="act" id="loc" aria-label="Use my location">◎</button><div class="sug hide" id="sfrom"></div></div>
+  <div style="display:flex;justify-content:flex-end"><button class="btn sm" id="swap" style="border:0" aria-label="Swap start and destination">⇅ swap</button></div>
+  <div class="field"><label for="to">To</label><input id="to" autocomplete="off" placeholder="Station, stop or address" enterkeyhint="search"><div class="sug hide" id="sto"></div></div>
+  <div class="row">
+    <div class="seg" role="group" aria-label="When"><button data-w="now" aria-pressed="true">Now</button><button data-w="dep" aria-pressed="false">Depart</button><button data-w="arr" aria-pressed="false">Arrive</button></div>
+    <input type="datetime-local" id="when" class="hide" aria-label="Date and time">
+  </div>
+  <button class="go" id="go">Find routes</button>
+  <div id="herr"></div>
+  <div id="hfav"></div>
+  <div id="hrecent"></div>
+  <p class="note">Deutschlandticket routes (RE, RB, S-Bahn, U-Bahn, tram, bus) come first. Routes needing ICE/IC, FlixTrain or mountain railways are shown separately with € and buy links. Live data: DELFI (all German operators) via <a href="https://transitous.org/sources/">Transitous</a>, plus DB and regional systems when the live-data server is connected. Walking routes © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
+</section>
+<section id="v-results" class="hide"></section>
+<section id="v-journey" class="hide"></section>
+<section id="v-trip" class="hide"></section>
+<section id="v-board" class="hide"></section>
+<section id="v-saved" class="hide"></section>
+<section id="v-settings" class="hide"></section>
+</main>
+
+<style>
+.tbar{display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:4px solid var(--ink);position:sticky;top:calc(56px + env(safe-area-inset-top));background:var(--bg);z-index:10}
+.tbar .mid{flex:1;text-align:center;border:0;background:none;font-weight:800;font-size:16px;min-height:44px}
+.route{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:12px 0 4px}
+.route b{font-size:17px}
+.srcs{font-size:12px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}
+.srcs span{border:1px solid var(--line);border-radius:10px;padding:1px 7px}
+.srcs .y{border-color:var(--green);color:var(--green)}.srcs .n{text-decoration:line-through}
+.sortb{display:flex;gap:6px;overflow-x:auto;padding:6px 0;scrollbar-width:none}
+.sortb button{flex:none;border:1.5px solid var(--line);border-radius:16px;background:none;padding:4px 12px;font-size:14px;font-weight:700;min-height:34px}
+.sortb button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.it{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:14px 0}
+.it .t{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.big{font-size:28px;font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums;line-height:1.05}
+.it .old{font-size:15px}
+.meta{font-size:14px;color:var(--mut);margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;align-items:center}
+.chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:2px 7px;border-radius:4px;background:#333;color:#fff;white-space:nowrap;border:0}
+.chip.walk{background:none;color:var(--mut);border:1px dashed var(--mut)}
+.chip.paid{outline:2px solid var(--gold);outline-offset:1px}
+.sep{color:var(--mut);font-size:12px}
+.risk{font-size:13px;font-weight:700;margin-top:6px}
+.paidt{color:light-dark(#9a6800,var(--gold))}
+.rel{font-size:12px;font-weight:700;border-radius:4px;padding:1px 6px;margin-left:4px}
+.rel.h{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
+.rel.m{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.rel.l{background:var(--red);color:#fff}
+.paidsec{margin-top:22px;border-top:4px solid var(--gold);padding-top:4px}
+.more{width:100%;border:2px solid var(--ink);background:none;border-radius:6px;padding:12px;margin-top:14px;font-weight:700;min-height:48px}
+.edit{background:var(--card);padding:12px;margin:10px 0;border-radius:6px}
+</style>
+
+<style>
+.live{position:sticky;top:calc(56px + env(safe-area-inset-top));z-index:9;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.live .dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}
+.live.on .dot{background:var(--green);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.live .s{flex:1;font-size:14px;min-width:120px}
+.alert{background:var(--red);color:#fff;padding:12px 14px;border-radius:6px;margin:12px 0}
+.alert.amber{background:var(--amber);color:#111}
+.alert.gold{background:var(--gold);color:#111}
+.alert b{display:block;font-size:16px}
+.alts{margin-top:8px;background:var(--bg);color:var(--ink);border-radius:6px;padding:0 10px}
+#map{height:240px;margin:10px 0;border-radius:6px;background:var(--card);z-index:1}
+.leg{display:grid;grid-template-columns:58px 14px minmax(0,1fr);column-gap:10px}
+.tm{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;font-size:17px;line-height:1.2;padding-top:12px}
+.tm .old{display:block;font-size:13px}
+.bar{position:relative}
+.bar::before{content:"";position:absolute;left:5px;top:0;bottom:0;width:4px;background:var(--c,#333)}
+.bar.w::before{background:none;border-left:3px dotted var(--mut);width:0}
+.stop{padding:12px 0 6px}
+.stop .n{font-weight:700;font-size:17px;line-height:1.2;background:none;border:0;padding:0;text-align:left;text-decoration:underline dotted var(--mut);text-underline-offset:3px}
+.trk{display:inline-block;font-size:13px;font-weight:700;border:1.5px solid var(--ink);border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:2px}
+.trk.chg{background:var(--amber);border-color:var(--amber);color:#111}
+.ride{padding:6px 0 10px}
+.ride .ln{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ride .hd{font-weight:600}
+.ag{font-size:13px;color:var(--mut)}
+.inter{margin-top:6px}
+.inter summary{font-size:14px;color:var(--mut);cursor:pointer;min-height:32px;padding-top:4px}
+.inter ol,.stops{list-style:none;margin:4px 0 0;padding:0}
+.inter li,.stops li{display:flex;gap:10px;font-size:14px;padding:4px 0;border-top:1px solid var(--line);align-items:baseline}
+.inter li span:first-child,.stops li span:first-child{width:46px;flex:none;font-variant-numeric:tabular-nums;font-weight:600}
+li.past{color:var(--mut)}li.x{text-decoration:line-through;color:var(--mut)}
+li.here{font-weight:800;color:var(--red)}
+.prog{margin:6px 0;font-size:13px;font-weight:700;color:var(--green)}
+.prog .pb{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:4px}
+.prog .pb i{display:block;height:100%;background:var(--green)}
+.walkt{font-size:14px;padding:10px 0}
+.walkt .wl{color:var(--mut)}
+.walkt details summary{cursor:pointer;color:var(--mut);min-height:30px}
+.walkt ol{margin:4px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}
+.xfer{font-size:13px;font-weight:700;padding:4px 8px;border-radius:4px;display:inline-block;margin:4px 0}
+.xfer.g{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
+.xfer.a{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.xfer.r{background:var(--red);color:#fff}
+.msg{font-size:13px;background:var(--card);border-left:3px solid var(--amber);padding:6px 8px;margin-top:6px}
+.cx{color:var(--red);font-weight:800}
+.paidbox{margin-top:8px;border:2px solid var(--gold);background:color-mix(in srgb,var(--gold) 14%,transparent);border-radius:6px;padding:8px 10px;font-size:14px}
+.tl{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tl a{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border-radius:5px;background:var(--ink);color:var(--bg);font-weight:700;text-decoration:none;font-size:14px}
+.cmp{font-size:12px;color:var(--mut);margin-top:3px}
+.brd{display:grid;grid-template-columns:50px auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0}
+.brd .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.set label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-weight:600}
+.set small{display:block;color:var(--mut);font-weight:400}
+.set input[type=checkbox]{width:24px;height:24px;accent-color:var(--red)}
+</style>
+<nav class="tabs" aria-label="Main">
+  <button data-tab="home" aria-current="page"><b>⌕</b>Plan</button>
+  <button data-tab="saved"><b>☆</b>Saved</button>
+  <button data-tab="settings"><b>⚙</b>Settings</button>
+</nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
