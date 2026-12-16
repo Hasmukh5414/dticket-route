@@ -107,7 +107,7 @@ async function workerCheck(legs) {
 
 /* ---------------- city names for generic stops ("Hauptbahnhof" -> "Stuttgart, Hauptbahnhof") ---------------- */
 const GENERIC = /^(haupt)?(bahnhof|bf|hbf)\b|^(zob|busbahnhof|bahnhof zob|rathaus|markt(platz)?|post|kirche|schule|mitte|zentrum|bahnhofsplatz|bahnhofstra(ß|ss)e|hauptstra(ß|ss)e|friedhof|kreuzung|ort|dorf)\b/i;
-const needsCity = p => p && p.name && p.lat != null && !p._city && !/,/.test(p.name.replace(/\(.*?\)/g, '')) && (GENERIC.test(p.name.trim()) || !/\s/.test(p.name.trim()) && p.name.length < 12);
+const needsCity = p => p && p.name && p.lat != null && !p._city && p.stopId && !/^(START|END)$/.test(p.name) && !/,/.test(p.name.replace(/\(.*?\)/g, '')) && (GENERIC.test(p.name.trim()) || !/\s/.test(p.name.trim()) && p.name.length < 12);
 const cityCache = store.get('cities', {});
 const cityKey = p => `${(+p.lat).toFixed(3)},${(+p.lon).toFixed(3)}`;
 async function cityFor(p) {
@@ -386,11 +386,13 @@ async function search(mode) {
       S.res = {its:ok, paid, direct, sources, params:p, arriveBy, time, prevD:D.previousPageCursor, nextD:D.nextPageCursor, prevP:P.previousPageCursor, nextP:P.nextPageCursor};
       if (!mode) saveRecent();
     }
-    // wait briefly for the position so location rules can apply; re-render if it arrives later
+    // wait briefly for the position (location rules) and for the less-walking check
+    const refP = refineEgress(S.res.its.concat(S.res.paid)).catch(() => false);
     const gotPos = await Promise.race([posP, new Promise(r => setTimeout(() => r('late'), 4000))]);
+    const refined = await Promise.race([refP, new Promise(r => setTimeout(() => r('late'), 3500))]);
+    if (refined === 'late') refP.then(ch => { if (ch) { if (S.view === 'results') renderResults(); if (S.view === 'journey') renderJourney(); } });
     renderResults();
     addCities(placesOf(S.res.its.concat(S.res.paid)), () => { if (S.view === 'results') renderResults(); });
-    refineEgress(S.res.its.concat(S.res.paid)).then(ch => { if (ch && S.view === 'results') renderResults(); });
     if (gotPos === 'late') posP.then(ok => { if (ok && S.view === 'results') renderResults(); });
     if (S.view !== 'results') show('results');
     clearInterval(S.resTimer);
@@ -415,7 +417,10 @@ async function refineEgress(its) {
     const n = it.legs.length, last = it.legs[n - 1], ride = it.legs[n - 2];
     if (!last || !ride || last.mode !== 'WALK' || !isTransit(ride) || !ride.tripId || (last.duration || 0) < 180 || ride._fromWorker) return;
     const st = await tripStops(ride.tripId); if (!st.length) return;
-    const i = st.findIndex(s => (s.stopId && s.stopId === ride.to.stopId) || (s.name === ride.to.name && s.scheduledArrival === ride.to.scheduledArrival));
+    const rt = +d(ride.to.scheduledArrival || ride.scheduledEndTime);
+    const base = id => String(id || '').replace(/^(de-DELFI_)?(de:\d{5}:\d+).*$/, '$2');
+    let i = st.findIndex(s => s.stopId && (s.stopId === ride.to.stopId || (base(s.stopId) === base(ride.to.stopId) && Math.abs(+d(s.scheduledArrival || s.arrival) - rt) <= 120000)));
+    if (i < 0) i = st.findIndex(s => s.lat != null && ride.to.lat != null && km([s.lat, s.lon], [ride.to.lat, ride.to.lon]) < 0.2 && Math.abs(+d(s.scheduledArrival || s.arrival || s.departure) - rt) <= 180000);
     if (i < 0) return;
     const oldEnd = +d(it.endTime); let best = null;
     for (let k = i + 1; k < st.length; k++) {
@@ -575,6 +580,7 @@ function openJourney(it, params, keepTrack) {
   if (!keepTrack) stopTrack(true);
   renderJourney(); show('journey');
   addCities(placesOf([it]), () => { if (S.view === 'journey') renderJourney(); });
+  if (S.to) refineEgress([it]).then(ch => { if (ch && S.view === 'journey' && S.cur === it) renderJourney(); }).catch(() => {});
   liveCheck();
   freshPos().then(ok => { if (ok && S.view === 'journey') renderJourney(); });
 }
@@ -966,7 +972,7 @@ function renderSettings() {
   <div class="row"><button class="btn" id="o-test">Test connection</button><span id="o-res" class="mut"></span></div>
   <p class="sec">Alerts</p>
   <label><span>Notifications during live tracking<small>Broken connections, platform changes, departing soon</small></span><input type="checkbox" id="o-notify"></label>
-  <p class="note">Routing uses the RAPTOR-based MOTIS engine (the same family of algorithms used by DB and most journey planners) on the Germany-wide DELFI timetable and live feeds. Results from DB and regional systems are merged in; when sources disagree on a delay, the larger delay is used so tight changes aren't over-promised. App version 2.0.</p></div>`;
+  <p class="note">Routing uses the RAPTOR-based MOTIS engine (the same family of algorithms used by DB and most journey planners) on the Germany-wide DELFI timetable and live feeds. Results from DB and regional systems are merged in; when sources disagree on a delay, the larger delay is used so tight changes aren't over-promised. App version 2.1 (build 13).</p></div>`;
   for (const k of ['xfer','speed','hills','buffer']) { const s = $('o-' + k); s.value = String(opts[k]); s.onchange = () => { opts[k] = k === 'buffer' ? +s.value : s.value; saveOpts(); }; }
   for (const k of ['wheelchair','bike','showPaid']) { const c = $('o-' + k); c.checked = !!opts[k]; c.onchange = () => { opts[k] = c.checked; saveOpts(); }; }
   const n = $('o-notify'); n.checked = !!opts.notify && 'Notification' in window && Notification.permission === 'granted';
