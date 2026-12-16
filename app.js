@@ -69,10 +69,12 @@ async function plan(params, modes) {
   return getJSON(`${API}/api/v6/plan?${q}`);
 }
 async function geocode(text) {
-  const p = new URLSearchParams({text, language:'de', place:S.myPos ? S.myPos.join(',') : DE_CENTER, placeBias:S.myPos ? '1.5' : '0.6'});
+  const p = new URLSearchParams({text, language:'de', place:S.myPos ? S.myPos.join(',') : DE_CENTER, placeBias:S.myPos ? '1.5' : '1', numResults:'40'});
   const r = await getJSON(`${API}/api/v1/geocode?${p}`);
-  return r.filter(m => !m.country || EUROPE.has(String(m.country).toUpperCase()))
-    .sort((a, b) => (b.country === 'DE') - (a.country === 'DE') || 0);
+  // keep only places inside Europe (by coordinates, since some results have no country code)
+  const inEurope = m => m.lat >= 34 && m.lat <= 71.5 && m.lon >= -11 && m.lon <= 32 && (!m.country || EUROPE.has(String(m.country).toUpperCase()));
+  const inDE = m => m.country ? m.country === 'DE' : (m.lat >= 47.2 && m.lat <= 55.1 && m.lon >= 5.8 && m.lon <= 15.1);
+  return r.filter(inEurope).sort((a, b) => inDE(b) - inDE(a) || (b.type === 'STOP') - (a.type === 'STOP') || 0);
 }
 const refreshItin = id => getJSON(`${API}/api/v6/refresh-itinerary?${new URLSearchParams({itineraryId:id, detailedTransfers:'true'})}`);
 const getTrip = id => getJSON(`${API}/api/v6/trip?${new URLSearchParams({tripId:id, language:'de'})}`);
