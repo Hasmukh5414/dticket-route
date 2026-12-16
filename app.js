@@ -26,7 +26,7 @@ const opts = Object.assign({}, DEFAULT_OPTS, store.get('opts', {}));
 const saveOpts = () => store.set('opts', opts);
 let workerUrl = opts.workerUrl;
 
-const S = {from:null, to:null, when:'now', res:null, sort:store.get('sort','best'), cur:null, curParams:null,
+const S = {from:null, to:null, when:'now', res:null, sort:store.get('sort2','departure'), cur:null, curParams:null,
   track:false, timer:null, agoT:null, lastUpd:0, alts:null, myPos:store.get('lastPos', null), view:'home',
   trip:null, board:null, notified:{}, watchId:null, map:null, resTimer:null};
 
@@ -102,6 +102,29 @@ async function workerCheck(legs) {
   } catch (e) { return null; } finally { clearTimeout(tm); }
 }
 
+/* ---------------- city names for generic stops ("Hauptbahnhof" -> "Stuttgart, Hauptbahnhof") ---------------- */
+const GENERIC = /^(haupt)?(bahnhof|bf|hbf)\b|^(zob|busbahnhof|bahnhof zob|rathaus|markt(platz)?|post|kirche|schule|mitte|zentrum|bahnhofsplatz|bahnhofstra(ß|ss)e|hauptstra(ß|ss)e|friedhof|kreuzung|ort|dorf)\b/i;
+const needsCity = p => p && p.name && p.lat != null && !p._city && !/,/.test(p.name) && (GENERIC.test(p.name.trim()) || !/\s/.test(p.name.trim()) && p.name.length < 12);
+const cityCache = store.get('cities', {});
+const cityKey = p => `${(+p.lat).toFixed(3)},${(+p.lon).toFixed(3)}`;
+async function cityFor(p) {
+  const k = cityKey(p); if (k in cityCache) return cityCache[k];
+  try {
+    const r = await getJSON(`${API}/api/v1/reverse-geocode?${new URLSearchParams({place:`${p.lat},${p.lon}`, numResults:'1'})}`);
+    const a = (r[0] && r[0].areas) || []; const c = (a.find(x => x.default) || a.find(x => x.adminLevel === 8) || a.find(x => x.adminLevel === 6) || {}).name || '';
+    cityCache[k] = c; store.set('cities', cityCache); return c;
+  } catch (e) { return ''; }
+}
+function placesOf(its) { const out = []; for (const it of its) for (const l of it.legs) out.push(l.from, l.to, ...(l.intermediateStops || [])); return out; }
+async function addCities(places, rerender) {
+  const todo = places.filter(needsCity); if (!todo.length) return;
+  const keys = [...new Set(todo.map(cityKey))].slice(0, 12);
+  await Promise.all(keys.map(k => cityFor(todo.find(p => cityKey(p) === k))));
+  let changed = false;
+  for (const p of todo) { const c = cityCache[cityKey(p)]; if (c && !p.name.toLowerCase().includes(c.toLowerCase())) { p.name = `${c}, ${p.name}`; changed = true; } p._city = true; }
+  if (changed && rerender) rerender();
+}
+
 /* ---------------- itinerary helpers ---------------- */
 const isTransit = l => !['WALK','BIKE','CAR','RENTAL','FLEX','CAR_PARKING','CAR_DROPOFF'].includes(l.mode);
 const lname = l => l.displayName || l.routeShortName || l.tripShortName || (l.category && l.category.shortName) || l.mode;
@@ -153,7 +176,7 @@ const xcls = m => m < 0 ? 'r' : m < 3 ? 'a' : 'g';
 const xtxt = x => x.margin < 0 ? `Connection likely missed at ${x.at}` : `${x.margin} min to change` + (x.walk ? ` (incl. ${x.walk} min walk)` : '');
 function score(it) {
   const A = analyze(it);
-  return d(it.endTime) / 60000 + 6 * it.transfers + .6 * Math.max(0, A.walkMin - 5) + 35 * (1 - A.rel) + (dtOK(it) ? 0 : 1e6);
+  return d(it.endTime) / 60000 + 8 * it.transfers + 7 * Math.max(0, it.transfers - 2) + .6 * Math.max(0, A.walkMin - 5) + 50 * (1 - A.rel) + (A.broken ? 500 : 0) + (dtOK(it) ? 0 : 1e6);
 }
 const SORTS = {best:(a, b) => score(a) - score(b), arrival:(a, b) => d(a.endTime) - d(b.endTime) || d(b.startTime) - d(a.startTime),
   departure:(a, b) => d(a.startTime) - d(b.startTime), transfers:(a, b) => a.transfers - b.transfers || d(a.endTime) - d(b.endTime),
@@ -362,6 +385,7 @@ async function search(mode) {
     // wait briefly for the position so location rules can apply; re-render if it arrives later
     const gotPos = await Promise.race([posP, new Promise(r => setTimeout(() => r('late'), 4000))]);
     renderResults();
+    addCities(placesOf(S.res.its.concat(S.res.paid)), () => { if (S.view === 'results') renderResults(); });
     if (gotPos === 'late') posP.then(ok => { if (ok && S.view === 'results') renderResults(); });
     if (S.view !== 'results') show('results');
     clearInterval(S.resTimer);
@@ -376,7 +400,7 @@ async function search(mode) {
 function chipFor(l, attrs) {
   if (!isTransit(l)) return '';
   const bg = l.routeColor ? '#' + l.routeColor : (MODE_COLOR[l.mode] || '#333'), fg = l.routeTextColor ? '#' + l.routeTextColor : '#fff';
-  return `<span class="chip${isPaid(l) ? ' paid' : ''}" style="background:${esc(bg)};color:${esc(fg)}" ${attrs || ''}>${isPaid(l) ? '€ ' : ''}${esc(lname(l))}</span>`;
+  return `<span class="chip${isPaid(l) ? ' paid' : ''}" style="background:${esc(bg)};color:${esc(fg)}" ${attrs || ''}>${isPaid(l) ? '€ ' : ''}${esc(String(lname(l)).replace(/\s*\(\d+\)$/, ''))}</span>`;
 }
 // how long it takes the user to reach the first stop from where they are (only if near and position is fresh)
 function reachInfo(it) {
@@ -394,7 +418,8 @@ function itinSummary(it) {
   const src = (it._src || ['transitous']).map(s => SRC_NAME[s] || s);
   const ri = S.from.name !== 'My location' ? reachInfo(it) : null;
   const longWait = A.xfers.filter(x => x.margin >= 30);
-  return `${day ? `<div class="meta" style="margin:0 0 2px">${esc(day)}</div>` : ''}<div class="t"><span class="big">${esc(hm(it.startTime))}</span>${dDep ? `<span class="old">${esc(hm(depS))}</span>` : ''}<span class="mut">→</span><span class="big">${esc(hm(it.endTime))}</span>${dArr ? `<span class="old">${esc(hm(arrS))}</span>` : ''}</div>
+  const bdg = (S.badges && S.badges[sigIt(it)]) || [];
+  return `${bdg.length || day ? `<div class="meta" style="margin:0 0 2px">${bdg.map(b => `<span class="rel ${b === 'Recommended' ? 'h' : 'm'}" style="margin:0 4px 0 0">${b}</span>`).join('')}${esc(day)}</div>` : ''}<div class="t"><span class="big">${esc(hm(it.startTime))}</span>${dDep ? `<span class="old">${esc(hm(depS))}</span>` : ''}<span class="mut">→</span><span class="big">${esc(hm(it.endTime))}</span>${dArr ? `<span class="old">${esc(hm(arrS))}</span>` : ''}</div>
   <div class="meta">${esc(dur(it.duration))} · ${it.transfers} change${it.transfers === 1 ? '' : 's'}${A.xfers.length ? relBadge(A.rel) : ''} · ${A.live ? '<span class="ok">● live</span>' : 'timetable'}${dArr > 0 ? ` · <span class="late">+${dArr}</span>` : ''}${f && f.from && f.from.track ? ' · Pl. ' + esc(f.from.track) : ''}</div>
   <div class="chips">${chips}</div>
   <div class="srcs" style="margin-top:6px">${src.map(s => `<span>${esc(s)}</span>`).join('')}</div>
@@ -450,6 +475,13 @@ function renderResults() {
   const bad = it => (analyze(it).broken ? 2 : 0) + ((reachInfo(it) || {leaveIn:0}).leaveIn < 0 ? 1 : 0);
   const its = R.its.slice().sort((a, b) => bad(a) - bad(b) || sorter(a, b)), paid = R.paid.slice().sort(SORTS.arrival);
   const bestArr = its.length ? Math.min(...its.map(x => +d(x.endTime))) : Infinity;
+  S.badges = {}; const okIts = its.filter(x => !analyze(x).broken);
+  if (okIts.length > 1) {
+    const tag = (x, t) => { const k = sigIt(x); (S.badges[k] = S.badges[k] || []).push(t); };
+    tag(okIts.slice().sort(SORTS.best)[0], 'Recommended');
+    const fast = okIts.slice().sort((a, b) => a.duration - b.duration)[0]; tag(fast, 'Fastest');
+    const few = okIts.slice().sort(SORTS.transfers)[0]; if (few.transfers < fast.transfers) tag(few, 'Fewest changes');
+  }
   const paidShow = paid.filter(x => its.length < 2 || +d(x.endTime) < bestArr - 5 * 60000).slice(0, 4);
   const whenTxt = S.when === 'now' && !R.time ? 'Now' : `${R.arriveBy ? 'Arrive' : 'Depart'} ${hm(R.time)}${dayLabel(R.time) ? ' · ' + dayLabel(R.time) : ''}`;
   const isFav = store.get('favs', []).some(x => x.from.place === S.from.place && x.to.place === S.to.place);
@@ -474,7 +506,7 @@ function renderResults() {
     else if (t.id === 'rret') { [S.from, S.to] = [S.to, S.from]; $('from').value = S.from.name; $('to').value = S.to.name; setWhen('now'); search(); }
     else if (t.id === 'rfromhere') { S.from = {name:'My location', place:S.myPos.join(','), ll:S.myPos.join(',')}; $('from').value = 'My location'; search('refresh'); }
     else if (t.id === 'rwhen') editWhen();
-    else if (t.dataset.s) { S.sort = t.dataset.s; store.set('sort', S.sort); renderResults(); }
+    else if (t.dataset.s) { S.sort = t.dataset.s; store.set('sort2', S.sort); renderResults(); }
   };
 }
 function toggleFav() {
@@ -498,6 +530,7 @@ function openJourney(it, params, keepTrack) {
   S.cur = it; S.curParams = params || S.curParams; S.alts = null;
   if (!keepTrack) stopTrack(true);
   renderJourney(); show('journey');
+  addCities(placesOf([it]), () => { if (S.view === 'journey') renderJourney(); });
   liveCheck();
   freshPos().then(ok => { if (ok && S.view === 'journey') renderJourney(); });
 }
@@ -616,7 +649,7 @@ function renderJourney() {
     const inter = l.intermediateStops || [], now = Date.now();
     h += `<div class="leg" style="--c:${esc(c)}"><div class="tm">${timeCell(l.startTime, l.scheduledStartTime)}</div><div class="bar"></div><div class="stop"><button class="n" data-board="${i}:f">${esc(l.from.name)}</button>${trk(l.from)}${l.from.cancelled ? ' <span class="cx">stop cancelled</span>' : ''}</div></div>
     <div class="leg" style="--c:${esc(c)}"><div></div><div class="bar"></div><div class="ride"><div class="ln">${chipFor(l, `data-trip="${i}" role="button" tabindex="0" style="cursor:pointer"`)}<span class="hd">→ ${esc(l.headsign || l.to.name)}</span>${l.cancelled ? '<span class="cx">CANCELLED</span>' : ''}</div>
-      <div class="ag">${esc(l.agencyName || '')}${l.realTime ? ' · <span class="ok">live</span>' : ' · timetable'} · ${esc(dur(l.duration))}${l.tripId && !l._fromWorker ? ` · <a href="#" data-trip="${i}">all stops &amp; live position</a>` : ''}</div>
+      <div class="ag">${(/\((\d+)\)$/.exec(lname(l)) || [])[1] ? 'Train ' + esc(/\((\d+)\)$/.exec(lname(l))[1]) + ' · ' : ''}${esc(l.agencyName || '')}${l.realTime ? ' · <span class="ok">live</span>' : ' · timetable'} · ${esc(dur(l.duration))}${l.tripId && !l._fromWorker ? ` · <a href="#" data-trip="${i}">all stops &amp; live position</a>` : ''}</div>
       ${liveCompare(l)}${progHTML(l)}
       ${inter.length ? `<details class="inter"${legPos(l).state === 'between' || legPos(l).state === 'at' ? ' open' : ''}><summary>${inter.length} stop${inter.length > 1 ? 's' : ''} in between</summary><ol>${inter.map(s => { const t = s.arrival || s.departure; return `<li class="${s.cancelled ? 'x' : d(t) < now ? 'past' : ''}"><span>${esc(hm(t))}</span><span>${esc(s.name)} ${delayTxt(t, s.scheduledArrival || s.scheduledDeparture)}${s.track ? ` <span class="mut">Pl. ${esc(s.track)}</span>` : ''}</span></li>`; }).join('')}</ol></details>` : ''}
       ${isPaid(l) ? `<div class="paidbox"><b>€ Extra ticket needed</b> – not valid with the Deutschlandticket${l.reservation === 'COMPULSORY' ? '. Reservation required.' : ''}<div class="tl">${ticketLinks(l).map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join('')}</div></div>` : ''}
@@ -701,7 +734,7 @@ function drawMap(target, legs) {
 async function openTrip(l) {
   S.trip = {leg:l, data:null, err:null}; renderTrip(); show('trip');
   const load = async () => {
-    try { const r = await getTrip(l.tripId); S.trip.data = r.legs && r.legs[0] ? r : null; S.trip.err = null; }
+    try { const r = await getTrip(l.tripId); S.trip.data = r.legs && r.legs[0] ? r : null; S.trip.err = null; if (S.trip.data) await addCities(placesOf([S.trip.data])); }
     catch (e) { S.trip.err = e.message; }
     if (S.view === 'trip') renderTrip();
   };
