@@ -107,7 +107,7 @@ async function workerCheck(legs) {
 
 /* ---------------- city names for generic stops ("Hauptbahnhof" -> "Stuttgart, Hauptbahnhof") ---------------- */
 const GENERIC = /^(haupt)?(bahnhof|bf|hbf)\b|^(zob|busbahnhof|bahnhof zob|rathaus|markt(platz)?|post|kirche|schule|mitte|zentrum|bahnhofsplatz|bahnhofstra(ß|ss)e|hauptstra(ß|ss)e|friedhof|kreuzung|ort|dorf)\b/i;
-const needsCity = p => p && p.name && p.lat != null && !p._city && !/,/.test(p.name) && (GENERIC.test(p.name.trim()) || !/\s/.test(p.name.trim()) && p.name.length < 12);
+const needsCity = p => p && p.name && p.lat != null && !p._city && !/,/.test(p.name.replace(/\(.*?\)/g, '')) && (GENERIC.test(p.name.trim()) || !/\s/.test(p.name.trim()) && p.name.length < 12);
 const cityCache = store.get('cities', {});
 const cityKey = p => `${(+p.lat).toFixed(3)},${(+p.lon).toFixed(3)}`;
 async function cityFor(p) {
