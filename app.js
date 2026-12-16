@@ -390,6 +390,7 @@ async function search(mode) {
     const gotPos = await Promise.race([posP, new Promise(r => setTimeout(() => r('late'), 4000))]);
     renderResults();
     addCities(placesOf(S.res.its.concat(S.res.paid)), () => { if (S.view === 'results') renderResults(); });
+    refineEgress(S.res.its.concat(S.res.paid)).then(ch => { if (ch && S.view === 'results') renderResults(); });
     if (gotPos === 'late') posP.then(ok => { if (ok && S.view === 'results') renderResults(); });
     if (S.view !== 'results') show('results');
     clearInterval(S.resTimer);
@@ -398,6 +399,44 @@ async function search(mode) {
     const msg = `<div class="err"><b>Search failed.</b> ${esc(e.message)}. Check your internet connection and try again.</div>`;
     if (S.view === 'results') $('v-results').insertAdjacentHTML('afterbegin', msg); else $('herr').innerHTML = msg;
   } finally { btn.disabled = false; btn.textContent = 'Find routes'; }
+}
+
+/* ----- less walking at the end: stay on to a later stop closer to the destination ----- */
+const tripCache = new Map();
+async function tripStops(tripId) {
+  if (!tripCache.has(tripId)) tripCache.set(tripId, getTrip(tripId).then(r => { const l = r.legs && (r.legs.find(isTransit) || r.legs[0]); return l ? [l.from, ...(l.intermediateStops || []), l.to] : []; }).catch(() => []));
+  return tripCache.get(tripId);
+}
+const walkSecs = km1 => km1 * 1300 / (SPEED[opts.speed] || 1.3);
+async function refineEgress(its) {
+  const dest = llOf(S.to); if (!dest) return false;
+  const D = dest.split(',').map(Number); let changed = false;
+  await Promise.all(its.slice(0, 10).map(async it => {
+    const n = it.legs.length, last = it.legs[n - 1], ride = it.legs[n - 2];
+    if (!last || !ride || last.mode !== 'WALK' || !isTransit(ride) || !ride.tripId || (last.duration || 0) < 180 || ride._fromWorker) return;
+    const st = await tripStops(ride.tripId); if (!st.length) return;
+    const i = st.findIndex(s => (s.stopId && s.stopId === ride.to.stopId) || (s.name === ride.to.name && s.scheduledArrival === ride.to.scheduledArrival));
+    if (i < 0) return;
+    const oldEnd = +d(it.endTime); let best = null;
+    for (let k = i + 1; k < st.length; k++) {
+      const s = st[k]; if (s.lat == null || s.cancelled) continue;
+      const arr = s.arrival || s.departure; if (!arr) continue;
+      const w = walkSecs(km([s.lat, s.lon], D)); const end = +d(arr) + w * 1000;
+      if (w < (last.duration || 0) - 120 && end <= oldEnd + 4 * 60000 && (!best || w < best.w)) best = {k, s, w, end, arr};
+    }
+    if (!best) return;
+    // rewrite: ride further, then a short walk
+    const passed = st.slice(i, best.k).map(x => Object.assign({}, x));
+    ride.intermediateStops = (ride.intermediateStops || []).concat(passed);
+    ride.to = Object.assign({}, best.s, {arrival:best.arr});
+    ride.endTime = best.arr; ride.scheduledEndTime = best.s.scheduledArrival || best.arr;
+    ride.duration = (d(ride.endTime) - d(ride.startTime)) / 1000;
+    ride._stayOn = true;
+    const sEnd = new Date(+d(ride.scheduledEndTime) + Math.round(best.w) * 1000).toISOString();
+    Object.assign(last, {scheduledStartTime:ride.scheduledEndTime, scheduledEndTime:sEnd, from:Object.assign({}, best.s), duration:Math.round(best.w), distance:Math.round(km([best.s.lat, best.s.lon], D) * 1000), steps:[], legGeometry:null, _est:true});
+    fixTimes(it); changed = true;
+  }));
+  return changed;
 }
 
 /* ---------------- results ---------------- */
@@ -412,6 +451,7 @@ function reachInfo(it) {
   const f = tLegs(it)[0]; const walkMin = ns.dist < 0.08 ? 0 : Math.ceil(ns.dist * 1.3 / ((SPEED[opts.speed] || 1.3) * 0.06));
   if (walkMin > 40) return null;
   const leaveIn = Math.floor((d(f.startTime) - Date.now()) / 60000) - walkMin - 1;
+  if (leaveIn > 120) return null;
   return {walkMin, leaveIn};
 }
 function itinSummary(it) {
@@ -615,6 +655,7 @@ function walkHTML(l, i, n) {
     return `<li>${esc(dir)}${s.streetName && !/^\d+$/.test(s.streetName) ? ' on ' + esc(s.streetName) : ''} · ${Math.round(s.distance)} m${s.elevationUp > 2 ? ` ↗${Math.round(s.elevationUp)} m` : ''}</li>`;
   }).join('');
   const bits = [`${Math.max(1, Math.round(l.duration / 60))} min`]; if (l.distance) bits.push(`${Math.round(l.distance)} m`);
+  if (l._est) bits.push('estimated');
   if (l.steps && l.steps.length) { bits.push(w.feel + (w.up ? ` (↗${w.up} m ↘${w.down} m)` : '')); if (w.stairs) bits.push(`${w.stairs}× stairs`); if (w.lift) bits.push(`${w.lift}× lift`); }
   return `<div class="walkt">🚶 <b>Walk</b>${i === 0 ? ` from ${esc(from.name === 'START' ? 'start' : from.name)}` : ''}${i === n - 1 ? ` to ${esc(to.name === 'END' ? 'destination' : to.name)}` : ''} <span class="wl">· ${esc(bits.join(' · '))}</span>
     ${g ? `<div class="tl" style="margin-top:4px"><a href="${esc(g)}" target="_blank" rel="noopener">${gl}</a></div>` : ''}
@@ -654,7 +695,7 @@ function renderJourney() {
     h += `<div class="leg" style="--c:${esc(c)}"><div class="tm">${timeCell(l.startTime, l.scheduledStartTime)}</div><div class="bar"></div><div class="stop"><button class="n" data-board="${i}:f">${esc(l.from.name)}</button>${trk(l.from)}${l.from.cancelled ? ' <span class="cx">stop cancelled</span>' : ''}</div></div>
     <div class="leg" style="--c:${esc(c)}"><div></div><div class="bar"></div><div class="ride"><div class="ln">${chipFor(l, `data-trip="${i}" role="button" tabindex="0" style="cursor:pointer"`)}<span class="hd">→ ${esc(l.headsign || l.to.name)}</span>${l.cancelled ? '<span class="cx">CANCELLED</span>' : ''}</div>
       <div class="ag">${(/\((\d+)\)$/.exec(lname(l)) || [])[1] ? 'Train ' + esc(/\((\d+)\)$/.exec(lname(l))[1]) + ' · ' : ''}${esc(l.agencyName || '')}${l.realTime ? ' · <span class="ok">live</span>' : ' · timetable'} · ${esc(dur(l.duration))}${l.tripId && !l._fromWorker ? ` · <a href="#" data-trip="${i}">all stops &amp; live position</a>` : ''}</div>
-      ${liveCompare(l)}${progHTML(l)}
+      ${l._stayOn ? `<div class="cmp ok">Stay on until ${esc(l.to.name)} – shorter walk to your destination</div>` : ''}${liveCompare(l)}${progHTML(l)}
       ${inter.length ? `<details class="inter"${legPos(l).state === 'between' || legPos(l).state === 'at' ? ' open' : ''}><summary>${inter.length} stop${inter.length > 1 ? 's' : ''} in between</summary><ol>${inter.map(s => { const t = s.arrival || s.departure; return `<li class="${s.cancelled ? 'x' : d(t) < now ? 'past' : ''}"><span>${esc(hm(t))}</span><span>${esc(s.name)} ${delayTxt(t, s.scheduledArrival || s.scheduledDeparture)}${s.track ? ` <span class="mut">Pl. ${esc(s.track)}</span>` : ''}</span></li>`; }).join('')}</ol></details>` : ''}
       ${isPaid(l) ? `<div class="paidbox"><b>€ Extra ticket needed</b> – not valid with the Deutschlandticket${l.reservation === 'COMPULSORY' ? '. Reservation required.' : ''}<div class="tl">${ticketLinks(l).map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join('')}</div></div>` : ''}
       ${alertsHTML(l.alerts)}</div></div>
