@@ -60,7 +60,7 @@ async function getJSON(url, o) {
 }
 const SPEED = {slow:1.0, normal:1.3, fast:1.6};
 function planParams(extra) {
-  const p = {numItineraries:'6', detailedTransfers:'true', directModes:'WALK', maxDirectTime:'2700', maxPreTransitTime:'1500', maxPostTransitTime:'1500',
+  const p = {numItineraries:'8', detailedTransfers:'true', directModes:'WALK', maxDirectTime:'2700', maxPreTransitTime:'1500', maxPostTransitTime:'1500',
     elevationCosts:opts.hills, pedestrianSpeed:String(SPEED[opts.speed] || 1.3), language:'de'};
   if (opts.wheelchair) p.pedestrianProfile = 'WHEELCHAIR';
   if (opts.bike) p.requireBikeTransport = 'true';
@@ -373,7 +373,7 @@ async function search(mode) {
     } else if (W && W.error) sources.worker = {ok:false, name:'DB & regional', err:W.error};
     const all = mergeAll(lists);
     const now = Date.now() - 2 * 60000;
-    let ok = prune(all.filter(dtOK)), paid = prune(all.filter(x => !dtOK(x)));
+    let ok = all.filter(dtOK), paid = all.filter(x => !dtOK(x));
     if (!time) { ok = ok.filter(x => d(x.startTime) > now); paid = paid.filter(x => d(x.startTime) > now); }
     else if (!arriveBy && mode !== 'earlier') { const t0 = +d(time) - 2 * 60000; ok = ok.filter(x => +d(x.startTime) >= t0); paid = paid.filter(x => +d(x.startTime) >= t0); }
     if (mode === 'earlier' || mode === 'later') {
@@ -972,7 +972,7 @@ function renderSettings() {
   <div class="row"><button class="btn" id="o-test">Test connection</button><span id="o-res" class="mut"></span></div>
   <p class="sec">Alerts</p>
   <label><span>Notifications during live tracking<small>Broken connections, platform changes, departing soon</small></span><input type="checkbox" id="o-notify"></label>
-  <p class="note">Routing uses the RAPTOR-based MOTIS engine (the same family of algorithms used by DB and most journey planners) on the Germany-wide DELFI timetable and live feeds. Results from DB and regional systems are merged in; when sources disagree on a delay, the larger delay is used so tight changes aren't over-promised. App version 2.1 (build 13).</p></div>`;
+  <p class="note">Routing uses the RAPTOR-based MOTIS engine (the same family of algorithms used by DB and most journey planners) on the Germany-wide DELFI timetable and live feeds. Results from DB and regional systems are merged in; when sources disagree on a delay, the larger delay is used so tight changes aren't over-promised. App version 2.2 (build 14).</p></div>`;
   for (const k of ['xfer','speed','hills','buffer']) { const s = $('o-' + k); s.value = String(opts[k]); s.onchange = () => { opts[k] = k === 'buffer' ? +s.value : s.value; saveOpts(); }; }
   for (const k of ['wheelchair','bike','showPaid']) { const c = $('o-' + k); c.checked = !!opts[k]; c.onchange = () => { opts[k] = c.checked; saveOpts(); }; }
   const n = $('o-notify'); n.checked = !!opts.notify && 'Notification' in window && Notification.permission === 'granted';
